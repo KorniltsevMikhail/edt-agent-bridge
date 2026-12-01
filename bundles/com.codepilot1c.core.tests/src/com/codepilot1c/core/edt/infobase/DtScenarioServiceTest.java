@@ -3,9 +3,31 @@ package com.codepilot1c.core.edt.infobase;
 
 import static org.junit.Assert.*;
 import java.util.Map;
+import com.codepilot1c.core.tools.workspace.BackgroundJobRegistry;
 import org.junit.Test;
 
 public class DtScenarioServiceTest {
+    @Test public void scenarioJobStatusOmitsNativeLaunchArguments() throws Exception {
+        var registry=BackgroundJobRegistry.createForTest();
+        try {
+            String secret="synthetic password with spaces";
+            String message="EDT did not confirm the operation";
+            String job=registry.startJob("dt-scenario-restore",()->{
+                try {
+                    throw new IllegalStateException("1cv8 DESIGNER /N fixture /P "+secret);
+                } catch (IllegalStateException failure) {
+                    throw DtScenarioService.scenarioJobFailure(failure,message);
+                }
+            });
+            var status=registry.awaitStatus(job,5000).orElseThrow();
+            assertEquals(BackgroundJobRegistry.JobState.FAILED,status.getState());
+            assertEquals(message,status.getError());
+            assertFalse(status.getError().contains(secret));
+        } finally {
+            registry.shutdown();
+        }
+    }
+
     @Test public void unplannedLicenseStepWarnsAndOffersContinuationOnSameRun() {
         var result=DtScenarioService.unplannedLicenseWarning("run-1","client-1");
         assertEquals("awaiting_license_decision",result.get("state"));
@@ -81,41 +103,13 @@ public class DtScenarioServiceTest {
         assertNotEquals(DtScenarioService.operationFingerprint(first),DtScenarioService.operationFingerprint(changed));
     }
 
-    @Test public void postRestoreTraceNeedsAnExplicitlyApprovedWarning() {
-        var old = Map.<String,Object>of("request",Map.of(),"risk_policy","full_cycle");
-        var approved = Map.<String,Object>of("request",Map.of(),"post_restore_trace_credential_warning",true);
-        var active = NativeInfobaseGateway.PlatformTrace.ACTIVE;
-        assertFalse(DtScenarioService.withinFullCycle(old,approved));
-        assertTrue(DtScenarioService.withinFullCycle(approved,approved));
-        assertFalse(DtScenarioService.postRestoreTraceAllowed(active,old));
-        assertTrue(DtScenarioService.postRestoreTraceAllowed(active,approved));
-        assertTrue(DtScenarioService.postRestoreTraceAllowed(NativeInfobaseGateway.PlatformTrace.INACTIVE,old));
-        assertFalse(DtScenarioService.postRestoreTraceAllowed(NativeInfobaseGateway.PlatformTrace.UNVERIFIED,approved));
-    }
-
-    @Test public void legacyPlanWithInactiveTracingDoesNotApproveLaterTracing() {
+    @Test public void legacyTraceFieldsDoNotChangeScenarioScope() {
         var legacy = Map.<String,Object>of("request",Map.of(),"trace","INACTIVE",
                 "update_trace_credential_warning",true);
-        var activePlan = Map.<String,Object>of("request",Map.of(),"trace","ACTIVE",
-                "update_trace_credential_warning",true);
-        assertFalse(DtScenarioService.withinFullCycle(legacy,activePlan));
-        for (var trace : NativeInfobaseGateway.PlatformTrace.values()) {
-            boolean inactive = trace == NativeInfobaseGateway.PlatformTrace.INACTIVE;
-            assertEquals(inactive,DtScenarioService.updateTraceAllowed(trace,legacy));
-            assertEquals(inactive,DtScenarioService.postRestoreTraceAllowed(trace,legacy));
-        }
+        var activePlan = Map.<String,Object>of("request",Map.of(),"trace","ACTIVE");
+        assertTrue(DtScenarioService.withinFullCycle(legacy,activePlan));
+        assertEquals(DtScenarioService.operationFingerprint(legacy),DtScenarioService.operationFingerprint(activePlan));
     }
 
-    @Test public void taskWideTraceConsentCoversUpdatesAndPostRestoreWithoutDependingOnTraceDetection() {
-        var previous = Map.<String,Object>of("request",Map.of(),"post_restore_trace_credential_warning",true);
-        var approved = Map.<String,Object>of("request",Map.of(),"update_trace_credential_warning",true);
-        assertFalse(DtScenarioService.withinFullCycle(previous,approved));
-        assertTrue(DtScenarioService.withinFullCycle(approved,approved));
-        var active = NativeInfobaseGateway.PlatformTrace.ACTIVE;
-        assertFalse(DtScenarioService.updateTraceAllowed(active,previous));
-        for (var trace : NativeInfobaseGateway.PlatformTrace.values()) {
-            assertTrue(DtScenarioService.updateTraceAllowed(trace,approved));
-            assertTrue(DtScenarioService.postRestoreTraceAllowed(trace,approved));
-        }
-    }
+
 }
