@@ -109,7 +109,10 @@ public class ApplyFormRecipeTool extends AbstractTool {
                           "properties": {
                             "name": {"type": "string", "description": "Column identifier name."},
                             "action": {"type": "string", "description": "Use remove to delete an unreferenced column."},
-                            "type": {"description": "Column value type, e.g. String(50), Number(15,3), Date, CatalogRef.Номенклатура."}
+                            "type": {"description": "Column value type, e.g. String(50), Number(15,3), Date, CatalogRef.Номенклатура."},
+                            "title": {"description": "Column localized title (string or {ru: '...'})."},
+                            "view": {"description": "View visibility (boolean or {common: boolean}); defaults to true on creation."},
+                            "edit": {"description": "Edit visibility (boolean or {common: boolean}); defaults to true on creation."}
                           },
                           "additionalProperties": true
                         },

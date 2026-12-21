@@ -3667,6 +3667,14 @@ public class EdtMetadataService {
                 applyUserVisibleValue(visible, value, key);
                 continue;
             }
+            if ("view".equals(normalized) && target instanceof AbstractFormAttribute formAttribute) { //$NON-NLS-1$
+                applyAdjustableBooleanValue(formAttribute::setView, value, key, false);
+                continue;
+            }
+            if ("edit".equals(normalized) && target instanceof AbstractFormAttribute formAttribute) { //$NON-NLS-1$
+                applyAdjustableBooleanValue(formAttribute::setEdit, value, key, false);
+                continue;
+            }
             if ("visible".equals(normalized) && target instanceof Visible visible) { //$NON-NLS-1$
                 visible.setVisible(asBoolean(value));
                 continue;
@@ -3723,9 +3731,26 @@ public class EdtMetadataService {
         if (visible == null) {
             return;
         }
-        if (value == null) {
-            visible.setUserVisible(null);
+        applyAdjustableBooleanValue(visible::setUserVisible, value, fieldName, true);
+    }
+
+    private void applyAdjustableBooleanValue(
+            java.util.function.Consumer<AdjustableBoolean> setter,
+            Object value,
+            String fieldName,
+            boolean allowNull
+    ) {
+        if (setter == null) {
             return;
+        }
+        if (value == null) {
+            if (allowNull) {
+                setter.accept(null);
+                return;
+            }
+            throw new MetadataOperationException(
+                    MetadataOperationCode.INVALID_PROPERTY_VALUE,
+                    "Null value is not allowed for " + fieldName, false); //$NON-NLS-1$
         }
         Boolean common = parseBoolean(value);
         if (common == null && value instanceof Map<?, ?> map) {
@@ -3740,10 +3765,26 @@ public class EdtMetadataService {
                     MetadataOperationCode.INVALID_PROPERTY_VALUE,
                     "Expected boolean/common map for " + fieldName + ": " + value, false); //$NON-NLS-1$ //$NON-NLS-2$
         }
+        setter.accept(createDefaultAdjustableBoolean(common.booleanValue()));
+    }
+
+    private static AdjustableBoolean createDefaultAdjustableBoolean(boolean common) {
         AdjustableBoolean adjusted = MdClassFactory.eINSTANCE.createAdjustableBoolean();
-        adjusted.setCommon(common.booleanValue());
+        adjusted.setCommon(common);
         adjusted.getFor().clear();
-        visible.setUserVisible(adjusted);
+        return adjusted;
+    }
+
+    private static void ensureDefaultFormAttributeAccess(AbstractFormAttribute attribute) {
+        if (attribute == null) {
+            return;
+        }
+        if (attribute.getView() == null) {
+            attribute.setView(createDefaultAdjustableBoolean(true));
+        }
+        if (attribute.getEdit() == null) {
+            attribute.setEdit(createDefaultAdjustableBoolean(true));
+        }
     }
 
     private void applyFormAttributesPatch(Form formModel, Object value) {
@@ -4046,6 +4087,7 @@ public class EdtMetadataService {
                             "Invalid form attribute name: " + name, false); //$NON-NLS-1$
                 }
                 FormAttribute created = nativeCreation.createForm(FormPackage.Literals.FORM_ATTRIBUTE,formModel);
+                ensureDefaultFormAttributeAccess(created);
                 created.setId(nextFormAttributeId(formModel));
                 created.setName(name);
                 // Attach the attribute to the form (and thus the project resource) BEFORE resolving
@@ -4587,21 +4629,29 @@ public class EdtMetadataService {
                             MetadataOperationCode.INVALID_METADATA_NAME,
                             "Invalid form attribute column name: " + columnName, false); //$NON-NLS-1$
                 }
-                column = FormFactory.eINSTANCE.createFormAttributeColumn();
+                column = nativeCreation.createForm(FormPackage.Literals.FORM_ATTRIBUTE_COLUMN, attribute);
+                ensureDefaultFormAttributeAccess(column);
                 column.setId(nextId++);
                 column.setName(columnName);
                 attribute.getColumns().add(column);
                 existingByName.put(normalizeToken(columnName), column);
             }
-            Object columnType = getMapValueIgnoreCase(descriptor, "type"); //$NON-NLS-1$
-            if (columnType == null) {
-                columnType = getMapValueIgnoreCase(descriptor, "field_type"); //$NON-NLS-1$
+            Map<String, Object> columnProps = new LinkedHashMap<>(descriptor);
+            removeMapValueIgnoreCase(columnProps, "name", "column", "action", "id"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+            Object nestedSet = removeMapValueIgnoreCase(columnProps, "set"); //$NON-NLS-1$
+            Object nestedProps = removeMapValueIgnoreCase(columnProps, "properties"); //$NON-NLS-1$
+            if (nestedProps instanceof Map<?, ?>) {
+                columnProps.putAll(asMap(nestedProps));
             }
-            if (columnType == null) {
-                columnType = getMapValueIgnoreCase(descriptor, "fieldType"); //$NON-NLS-1$
+            if (nestedSet instanceof Map<?, ?>) {
+                columnProps.putAll(asMap(nestedSet));
             }
+            Object columnType = removeMapValueIgnoreCase(columnProps, "type", "field_type", "fieldType"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             if (columnType != null) {
                 applyFormAttributeType(column, columnType, transaction, preResolvedTypes, txConfiguration);
+            }
+            if (!columnProps.isEmpty()) {
+                applyFormPropertySet(column, columnProps, formModel);
             }
         }
     }
