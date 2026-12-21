@@ -75,6 +75,7 @@ import com._1c.g5.v8.dt.form.model.EventHandlerExtension;
 import com._1c.g5.v8.dt.form.model.ExtendedMethodCallType;
 import com._1c.g5.v8.dt.form.model.Form;
 import com._1c.g5.v8.dt.form.model.FormAttribute;
+import com._1c.g5.v8.dt.form.model.FormAttributeAdditionalColumns;
 import com._1c.g5.v8.dt.form.model.FormAttributeColumn;
 import com._1c.g5.v8.dt.form.model.FormCommand;
 import com._1c.g5.v8.dt.form.model.FormVisualEntity;
@@ -1510,9 +1511,10 @@ public class EdtMetadataService {
                     ? applyFormModelOperations(formModel, request.layoutOperations(), pendingStubs, txConfiguration)
                     : List.of();
             for (FormAttributeColumn column : stats.columnsToRemove) {
-                if (column.eContainer() instanceof FormAttribute attribute) {
+                if (column.eContainer() instanceof FormAttribute
+                        || column.eContainer() instanceof FormAttributeAdditionalColumns) {
                     requireNoFormRemovalReferences(formModel, column);
-                    attribute.getColumns().remove(column);
+                    removeFormAttributeColumn(column);
                 }
             }
             if (Boolean.TRUE.equals(request.setAsDefault())) {
@@ -2244,8 +2246,9 @@ public class EdtMetadataService {
                         formModel.getFormCommands().remove(command);
                         pendingStubs.removeIf(stub -> label.equalsIgnoreCase(stub.commandName()));
                     } else {
-                        label = columnPath((FormAttributeColumn) target);
-                        ((FormAttribute) target.eContainer()).getColumns().remove(target);
+                        FormAttributeColumn column = (FormAttributeColumn) target;
+                        label = columnPath(column);
+                        removeFormAttributeColumn(column);
                         removedColumnPaths.add(label);
                     }
                     summaries.add(rawOp + "[" + operationIndex + "]: removed " + label);
@@ -4062,6 +4065,11 @@ public class EdtMetadataService {
             if ("remove".equals(action)) { //$NON-NLS-1$
                 if (existing != null) {
                     stats.columnsToRemove.removeAll(existing.getColumns());
+                    for (FormAttributeAdditionalColumns additional : existing.getAdditionalColumns()) {
+                        if (additional != null) {
+                            stats.columnsToRemove.removeAll(additional.getColumns());
+                        }
+                    }
                     formModel.getAttributes().remove(existing);
                     stats.removed++;
                     byId.remove(existing.getId());
@@ -4101,6 +4109,7 @@ public class EdtMetadataService {
                 }
                 applyFormAttributePatch(created, patch.patch);
                 applyFormAttributeColumns(formModel, created, patch.columns, transaction, preResolvedTypes, txConfiguration, stats);
+                applyFormAttributeAdditionalColumns(formModel, created, patch.additionalColumns, transaction, preResolvedTypes, txConfiguration, stats);
                 stats.created++;
                 byId.put(created.getId(), created);
                 if (created.getName() != null) {
@@ -4120,6 +4129,7 @@ public class EdtMetadataService {
             }
             applyFormAttributePatch(existing, patch.patch);
             applyFormAttributeColumns(formModel, existing, patch.columns, transaction, preResolvedTypes, txConfiguration, stats);
+            applyFormAttributeAdditionalColumns(formModel, existing, patch.additionalColumns, transaction, preResolvedTypes, txConfiguration, stats);
             stats.updated++;
         }
 
@@ -4177,6 +4187,16 @@ public class EdtMetadataService {
             columnsValue = setColumns != null ? setColumns : propsColumns;
         }
 
+        Object additionalColumnsValue = removeMapValueIgnoreCase(
+                patch, "additional_columns", "additionalColumns", "additional_column", "additionalColumn"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+        Object setAdditionalColumns = removeMapValueIgnoreCase(
+                set, "additional_columns", "additionalColumns", "additional_column", "additionalColumn"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+        Object propsAdditionalColumns = removeMapValueIgnoreCase(
+                props, "additional_columns", "additionalColumns", "additional_column", "additionalColumn"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+        if (additionalColumnsValue == null) {
+            additionalColumnsValue = setAdditionalColumns != null ? setAdditionalColumns : propsAdditionalColumns;
+        }
+
         if (!set.isEmpty()) {
             patch.put("set", set); //$NON-NLS-1$
         } else {
@@ -4187,7 +4207,11 @@ public class EdtMetadataService {
         } else {
             patch.remove("properties"); //$NON-NLS-1$
         }
-        return new FormAttributePatch(patch, typeValue, asListOfMaps(columnsValue));
+        return new FormAttributePatch(
+                patch,
+                typeValue,
+                asListOfMaps(columnsValue),
+                asListOfMaps(additionalColumnsValue));
     }
 
     /**
@@ -4514,24 +4538,124 @@ public class EdtMetadataService {
             if (command != null) return command;
         } else {
             String attribute = asString(getMapValueIgnoreCase(operation, "attribute"));
-            if (attribute == null || attribute.isBlank()) {
-                throw new MetadataOperationException(MetadataOperationCode.INVALID_METADATA_CHANGE,
-                        "Specify the parent form attribute for remove_column", false);
+            String tablePath = asString(getMapValueIgnoreCase(operation, "table_path"));
+            if (tablePath == null || tablePath.isBlank()) {
+                tablePath = asString(getMapValueIgnoreCase(operation, "tablePath"));
             }
-            for (var owner : form.getAttributes()) {
-                if (!attribute.equalsIgnoreCase(owner.getName())) continue;
-                for (var column : owner.getColumns()) {
-                    if (name.equalsIgnoreCase(column.getName())) return column;
+            if ((attribute == null || attribute.isBlank()) && (tablePath == null || tablePath.isBlank())) {
+                throw new MetadataOperationException(MetadataOperationCode.INVALID_METADATA_CHANGE,
+                        "Specify the parent form attribute or table_path for remove_column", false);
+            }
+            if (tablePath == null || tablePath.isBlank()) {
+                if (attribute != null && !attribute.contains(".")) {
+                    for (var owner : form.getAttributes()) {
+                        if (!attribute.equalsIgnoreCase(owner.getName())) continue;
+                        for (var column : owner.getColumns()) {
+                            if (name.equalsIgnoreCase(column.getName())) return column;
+                        }
+                    }
                 }
             }
-            name = attribute + "." + name;
+            String effectiveTablePath = (tablePath != null && !tablePath.isBlank())
+                    ? tablePath.trim()
+                    : (attribute != null && attribute.contains(".") ? attribute.trim() : null);
+            List<FormAttributeColumn> additionalMatches = new ArrayList<>();
+            for (var owner : form.getAttributes()) {
+                if (owner == null) continue;
+                if (attribute != null && !attribute.isBlank() && !attribute.contains(".")
+                        && !attribute.equalsIgnoreCase(owner.getName())) {
+                    continue;
+                }
+                for (var additional : owner.getAdditionalColumns()) {
+                    if (additional == null) continue;
+                    if (effectiveTablePath != null && !matchesAdditionalTablePath(owner, additional, effectiveTablePath)) {
+                        continue;
+                    }
+                    for (var column : additional.getColumns()) {
+                        if (column != null && name.equalsIgnoreCase(column.getName())) {
+                            additionalMatches.add(column);
+                        }
+                    }
+                }
+            }
+            if (additionalMatches.size() == 1) {
+                return additionalMatches.get(0);
+            }
+            if (additionalMatches.size() > 1) {
+                List<String> paths = new ArrayList<>();
+                for (var match : additionalMatches) {
+                    paths.add(columnPath(match));
+                }
+                throw new MetadataOperationException(MetadataOperationCode.INVALID_METADATA_CHANGE,
+                        "Ambiguous additional column name '" + name + "'; specify table_path or attribute='<Owner>.<Table>'. Matches: "
+                                + String.join(", ", paths), false);
+            }
+            String targetPrefix = effectiveTablePath != null ? effectiveTablePath : attribute;
+            name = targetPrefix + "." + name;
         }
         throw new MetadataOperationException(MetadataOperationCode.METADATA_NOT_FOUND,
                 "Form removal target not found: " + name, false);
     }
 
+    private static String formatDataPath(AbstractDataPath dataPath) {
+        if (dataPath == null || dataPath.getSegments() == null || dataPath.getSegments().isEmpty()) {
+            return ""; //$NON-NLS-1$
+        }
+        return String.join(".", dataPath.getSegments()); //$NON-NLS-1$
+    }
+
+    private static boolean matchesAdditionalTablePath(
+            FormAttribute owner,
+            FormAttributeAdditionalColumns additional,
+            String requestedPath
+    ) {
+        if (additional == null || requestedPath == null || requestedPath.isBlank()) {
+            return false;
+        }
+        String existing = formatDataPath(additional.getTablePath());
+        if (existing.isBlank()) {
+            return false;
+        }
+        String trimmed = requestedPath.trim();
+        if (existing.equalsIgnoreCase(trimmed)) {
+            return true;
+        }
+        if (!trimmed.contains(".") && owner != null && owner.getName() != null && !owner.getName().isBlank()) { //$NON-NLS-1$
+            return existing.equalsIgnoreCase(owner.getName() + "." + trimmed); //$NON-NLS-1$
+        }
+        return false;
+    }
+
+    private static void removeFormAttributeColumn(FormAttributeColumn column) {
+        if (column == null) {
+            return;
+        }
+        EObject container = column.eContainer();
+        if (container instanceof FormAttribute owner) {
+            owner.getColumns().remove(column);
+        } else if (container instanceof FormAttributeAdditionalColumns additional) {
+            additional.getColumns().remove(column);
+            if (additional.getColumns().isEmpty() && additional.eContainer() instanceof FormAttribute owner) {
+                owner.getAdditionalColumns().remove(additional);
+            }
+        }
+    }
+
     private static String columnPath(FormAttributeColumn column) {
-        return ((FormAttribute) column.eContainer()).getName() + "." + column.getName();
+        EObject container = column.eContainer();
+        if (container instanceof FormAttribute owner) {
+            return owner.getName() + "." + column.getName(); //$NON-NLS-1$
+        }
+        if (container instanceof FormAttributeAdditionalColumns additional) {
+            String prefix = formatDataPath(additional.getTablePath());
+            if (!prefix.isBlank()) {
+                return prefix + "." + column.getName(); //$NON-NLS-1$
+            }
+            if (additional.eContainer() instanceof FormAttribute owner) {
+                return owner.getName() + "." + column.getName(); //$NON-NLS-1$
+            }
+        }
+        return column.getName();
     }
 
     private void requireNoFormRemovalReferences(Form form, EObject target) {
@@ -4602,8 +4726,17 @@ public class EdtMetadataService {
             }
         }
         int nextId = nextFormElementId(formModel);
+        List<Map<String, Object>> routedAdditional = new ArrayList<>();
         for (Map<String, Object> descriptor : columns) {
             if (descriptor == null || descriptor.isEmpty()) {
+                continue;
+            }
+            String routedTablePath = asString(getMapValueIgnoreCase(descriptor, "table_path")); //$NON-NLS-1$
+            if (routedTablePath == null || routedTablePath.isBlank()) {
+                routedTablePath = asString(getMapValueIgnoreCase(descriptor, "tablePath")); //$NON-NLS-1$
+            }
+            if (routedTablePath != null && !routedTablePath.isBlank()) {
+                routedAdditional.add(descriptor);
                 continue;
             }
             String columnName = asString(getMapValueIgnoreCase(descriptor, "name")); //$NON-NLS-1$
@@ -4636,24 +4769,173 @@ public class EdtMetadataService {
                 attribute.getColumns().add(column);
                 existingByName.put(normalizeToken(columnName), column);
             }
-            Map<String, Object> columnProps = new LinkedHashMap<>(descriptor);
-            removeMapValueIgnoreCase(columnProps, "name", "column", "action", "id"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
-            Object nestedSet = removeMapValueIgnoreCase(columnProps, "set"); //$NON-NLS-1$
-            Object nestedProps = removeMapValueIgnoreCase(columnProps, "properties"); //$NON-NLS-1$
-            if (nestedProps instanceof Map<?, ?>) {
-                columnProps.putAll(asMap(nestedProps));
+            applyColumnDescriptorProperties(formModel, column, descriptor, transaction, preResolvedTypes, txConfiguration);
+        }
+        if (!routedAdditional.isEmpty()) {
+            applyFormAttributeAdditionalColumns(
+                    formModel, attribute, routedAdditional, transaction, preResolvedTypes, txConfiguration, stats);
+        }
+    }
+
+    private void applyColumnDescriptorProperties(
+            Form formModel,
+            FormAttributeColumn column,
+            Map<String, Object> descriptor,
+            IBmPlatformTransaction transaction,
+            Map<String, TypeItem> preResolvedTypes,
+            Configuration txConfiguration
+    ) {
+        Map<String, Object> columnProps = new LinkedHashMap<>(descriptor);
+        removeMapValueIgnoreCase(columnProps, "name", "column", "action", "id", "table_path", "tablePath"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$ //$NON-NLS-6$
+        Object nestedSet = removeMapValueIgnoreCase(columnProps, "set"); //$NON-NLS-1$
+        Object nestedProps = removeMapValueIgnoreCase(columnProps, "properties"); //$NON-NLS-1$
+        if (nestedProps instanceof Map<?, ?>) {
+            columnProps.putAll(asMap(nestedProps));
+        }
+        if (nestedSet instanceof Map<?, ?>) {
+            columnProps.putAll(asMap(nestedSet));
+        }
+        Object columnType = removeMapValueIgnoreCase(columnProps, "type", "field_type", "fieldType"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        if (columnType != null) {
+            applyFormAttributeType(column, columnType, transaction, preResolvedTypes, txConfiguration);
+        }
+        if (!columnProps.isEmpty()) {
+            applyFormPropertySet(column, columnProps, formModel);
+        }
+    }
+
+    private void applyFormAttributeAdditionalColumns(
+            Form formModel,
+            FormAttribute attribute,
+            List<Map<String, Object>> additionalSpecs,
+            IBmPlatformTransaction transaction,
+            Map<String, TypeItem> preResolvedTypes,
+            Configuration txConfiguration,
+            FormAttributeRecipeStats stats
+    ) {
+        if (attribute == null || additionalSpecs == null || additionalSpecs.isEmpty()) {
+            return;
+        }
+        for (Map<String, Object> entry : additionalSpecs) {
+            if (entry == null || entry.isEmpty()) {
+                continue;
             }
-            if (nestedSet instanceof Map<?, ?>) {
-                columnProps.putAll(asMap(nestedSet));
+            String rawTablePath = asString(getMapValueIgnoreCase(entry, "table_path")); //$NON-NLS-1$
+            if (rawTablePath == null || rawTablePath.isBlank()) {
+                rawTablePath = asString(getMapValueIgnoreCase(entry, "tablePath")); //$NON-NLS-1$
             }
-            Object columnType = removeMapValueIgnoreCase(columnProps, "type", "field_type", "fieldType"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-            if (columnType != null) {
-                applyFormAttributeType(column, columnType, transaction, preResolvedTypes, txConfiguration);
+            if (rawTablePath == null || rawTablePath.isBlank()) {
+                rawTablePath = asString(getMapValueIgnoreCase(entry, "table")); //$NON-NLS-1$
             }
-            if (!columnProps.isEmpty()) {
-                applyFormPropertySet(column, columnProps, formModel);
+            if (rawTablePath == null || rawTablePath.isBlank()) {
+                throw new MetadataOperationException(
+                        MetadataOperationCode.INVALID_METADATA_CHANGE,
+                        "additional_columns entry requires table_path (e.g. 'Объект.Товары')", false); //$NON-NLS-1$
+            }
+            String trimmedTablePath = rawTablePath.trim();
+            FormAttributeAdditionalColumns additional = findAdditionalColumns(attribute, trimmedTablePath);
+
+            Object nestedColsRaw = getMapValueIgnoreCase(entry, "columns"); //$NON-NLS-1$
+            List<Map<String, Object>> columnDescriptors = asListOfMaps(nestedColsRaw);
+            if (columnDescriptors.isEmpty()) {
+                String singleName = asString(getMapValueIgnoreCase(entry, "name")); //$NON-NLS-1$
+                if (singleName == null) {
+                    singleName = asString(getMapValueIgnoreCase(entry, "column")); //$NON-NLS-1$
+                }
+                if (singleName != null && !singleName.isBlank()) {
+                    columnDescriptors = List.of(entry);
+                } else {
+                    String groupAction = normalizeToken(asString(getMapValueIgnoreCase(entry, "action"))); //$NON-NLS-1$
+                    if (("remove".equals(groupAction) || "delete".equals(groupAction) || "drop".equals(groupAction)) //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+                            && additional != null) {
+                        stats.columnsToRemove.addAll(additional.getColumns());
+                    }
+                    continue;
+                }
+            }
+
+            for (Map<String, Object> descriptor : columnDescriptors) {
+                if (descriptor == null || descriptor.isEmpty()) {
+                    continue;
+                }
+                String columnName = asString(getMapValueIgnoreCase(descriptor, "name")); //$NON-NLS-1$
+                if (columnName == null) {
+                    columnName = asString(getMapValueIgnoreCase(descriptor, "column")); //$NON-NLS-1$
+                }
+                String action = normalizeToken(asString(getMapValueIgnoreCase(descriptor, "action"))); //$NON-NLS-1$
+                FormAttributeColumn column = findColumnByName(additional, columnName);
+                if ("remove".equals(action) || "delete".equals(action) || "drop".equals(action)) { //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+                    if (column != null) {
+                        stats.columnsToRemove.add(column);
+                    }
+                    continue;
+                }
+                if (additional == null) {
+                    String resolvedPath = (!trimmedTablePath.contains(".") //$NON-NLS-1$
+                            && attribute.getName() != null
+                            && !attribute.getName().isBlank()
+                            && !trimmedTablePath.equalsIgnoreCase(attribute.getName()))
+                            ? attribute.getName() + "." + trimmedTablePath //$NON-NLS-1$
+                            : trimmedTablePath;
+                    additional = FormFactory.eINSTANCE.createFormAttributeAdditionalColumns();
+                    additional.setTablePath(toDataPath(resolvedPath, "table_path")); //$NON-NLS-1$
+                    attribute.getAdditionalColumns().add(additional);
+                }
+                if (column != null && stats.columnsToRemove.remove(column)) {
+                    additional.getColumns().remove(column);
+                    column = null;
+                }
+                if (column == null) {
+                    if (!MetadataNameValidator.isValidName(columnName)) {
+                        throw new MetadataOperationException(
+                                MetadataOperationCode.INVALID_METADATA_NAME,
+                                "Invalid form attribute additional column name: " + columnName, false); //$NON-NLS-1$
+                    }
+                    column = nativeCreation.createForm(FormPackage.Literals.FORM_ATTRIBUTE_COLUMN, additional);
+                    ensureDefaultFormAttributeAccess(column);
+                    column.setId(nextAdditionalColumnId(additional));
+                    column.setName(columnName);
+                    additional.getColumns().add(column);
+                }
+                applyColumnDescriptorProperties(formModel, column, descriptor, transaction, preResolvedTypes, txConfiguration);
             }
         }
+    }
+
+    private static FormAttributeAdditionalColumns findAdditionalColumns(FormAttribute attribute, String tablePath) {
+        if (attribute == null || tablePath == null || tablePath.isBlank()) {
+            return null;
+        }
+        for (FormAttributeAdditionalColumns additional : attribute.getAdditionalColumns()) {
+            if (matchesAdditionalTablePath(attribute, additional, tablePath)) {
+                return additional;
+            }
+        }
+        return null;
+    }
+
+    private static FormAttributeColumn findColumnByName(FormAttributeAdditionalColumns additional, String columnName) {
+        if (additional == null || columnName == null || columnName.isBlank()) {
+            return null;
+        }
+        for (FormAttributeColumn column : additional.getColumns()) {
+            if (column != null && columnName.equalsIgnoreCase(column.getName())) {
+                return column;
+            }
+        }
+        return null;
+    }
+
+    private static int nextAdditionalColumnId(FormAttributeAdditionalColumns additional) {
+        int maxId = 0;
+        if (additional != null) {
+            for (FormAttributeColumn column : additional.getColumns()) {
+                if (column != null) {
+                    maxId = Math.max(maxId, column.getId());
+                }
+            }
+        }
+        return maxId + 1;
     }
 
     /**
@@ -4983,6 +5265,24 @@ public class EdtMetadataService {
                         if (col != null && col.getName() != null) colNames.add(col.getName());
                     }
                     attrMap.put("columns", colNames); //$NON-NLS-1$
+                }
+                if (!attr.getAdditionalColumns().isEmpty()) {
+                    List<Map<String, Object>> addList = new ArrayList<>();
+                    for (FormAttributeAdditionalColumns additional : attr.getAdditionalColumns()) {
+                        if (additional == null) continue;
+                        Map<String, Object> addMap = new LinkedHashMap<>();
+                        String tablePath = formatDataPath(additional.getTablePath());
+                        if (!tablePath.isBlank()) {
+                            addMap.put("tablePath", tablePath); //$NON-NLS-1$
+                        }
+                        List<String> colNames = new ArrayList<>();
+                        for (FormAttributeColumn col : additional.getColumns()) {
+                            if (col != null && col.getName() != null) colNames.add(col.getName());
+                        }
+                        addMap.put("columns", colNames); //$NON-NLS-1$
+                        addList.add(addMap);
+                    }
+                    attrMap.put("additionalColumns", addList); //$NON-NLS-1$
                 }
                 attrList.add(attrMap);
             }
@@ -12957,7 +13257,12 @@ public class EdtMetadataService {
         }
     }
 
-    private record FormAttributePatch(Map<String, Object> patch, Object typeValue, List<Map<String, Object>> columns) {
+    private record FormAttributePatch(
+            Map<String, Object> patch,
+            Object typeValue,
+            List<Map<String, Object>> columns,
+            List<Map<String, Object>> additionalColumns
+    ) {
     }
 
     private record FormRecipeApplyResult(FormAttributeRecipeStats stats, List<String> layoutSummaries) {

@@ -81,7 +81,11 @@ public class MutateFormModelTool extends AbstractTool {
                       },
                       "attribute": {
                         "type": "string",
-                        "description": "Parent form attribute name for remove_column."
+                        "description": "Parent form attribute name for remove_column (or table path like 'Объект.Товары' for additionalColumns)."
+                      },
+                      "table_path": {
+                        "type": "string",
+                        "description": "Optional tabular section path (e.g. 'Объект.Товары') for remove_column targeting additionalColumns."
                       },
                       "parent_item_id": {
                         "type": "integer",
@@ -116,7 +120,7 @@ public class MutateFormModelTool extends AbstractTool {
                     "required": ["op"],
                     "additionalProperties": true
                   },
-                  "description": "Use remove_command{name} or remove_column{attribute,name} after removing references. Validate first to see blocking form bindings. Removing a command preserves its BSL handler. Precondition: call inspect_form_layout when item ids or form attributes are unknown. add_field{parent_item_id,name,data_path,type} binds a UI field to an existing form attribute; it does not create that attribute. Use apply_form_recipe attributes[] action create/update/upsert/remove for data attributes. Supported field widgets include INPUT_FIELD, LABEL_FIELD, CHECK_BOX_FIELD, SPREADSHEET_DOCUMENT_FIELD, TEXT_DOCUMENT_FIELD, HTML_DOCUMENT_FIELD, PDF_DOCUMENT_FIELD, CHART_FIELD. Do not guess SpreadsheetDocument/ТабличныйДокумент as a form attribute data type; inspect type candidates or use a supported alias already accepted by EDT."
+                  "description": "Use remove_command{name} or remove_column{attribute,name} (supports additionalColumns via attribute:'Объект.Товары' or table_path:'Объект.Товары') after removing references. Validate first to see blocking form bindings. Removing a command preserves its BSL handler. Precondition: call inspect_form_layout when item ids or form attributes are unknown. add_field{parent_item_id,name,data_path,type} binds a UI field to an existing form attribute; it does not create that attribute. Use apply_form_recipe attributes[] action create/update/upsert/remove for data attributes. Supported field widgets include INPUT_FIELD, LABEL_FIELD, CHECK_BOX_FIELD, SPREADSHEET_DOCUMENT_FIELD, TEXT_DOCUMENT_FIELD, HTML_DOCUMENT_FIELD, PDF_DOCUMENT_FIELD, CHART_FIELD. Do not guess SpreadsheetDocument/ТабличныйДокумент as a form attribute data type; inspect type candidates or use a supported alias already accepted by EDT."
                 },
                 "validation_token": {
                   "type": "string",

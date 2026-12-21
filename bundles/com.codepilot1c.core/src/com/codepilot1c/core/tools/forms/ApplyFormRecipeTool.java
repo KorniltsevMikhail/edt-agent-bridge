@@ -116,7 +116,29 @@ public class ApplyFormRecipeTool extends AbstractTool {
                           },
                           "additionalProperties": true
                         },
-                        "description": "Columns for a ValueTable/ValueTree form attribute. Each column is a named sub-attribute with its own type. Ignored for scalar attribute types."
+                        "description": "Columns for a ValueTable/ValueTree form attribute. Each column is a named sub-attribute with its own type. Entries with table_path are routed to additionalColumns."
+                      },
+                      "additional_columns": {
+                        "type": "array",
+                        "items": {
+                          "type": "object",
+                          "properties": {
+                            "table_path": {"type": "string", "description": "Tabular section path, e.g. 'Объект.Товары'."},
+                            "name": {"type": "string", "description": "Column name for flat form; omit if providing nested columns[]."},
+                            "action": {"type": "string", "description": "Use remove to delete an unreferenced additional column."},
+                            "type": {"description": "Column value type (Boolean, String(50), Number(15,2), CatalogRef..., etc.)."},
+                            "title": {"description": "Localized column title."},
+                            "view": {"description": "View visibility (boolean or {common: boolean})."},
+                            "edit": {"description": "Edit visibility (boolean or {common: boolean})."},
+                            "columns": {
+                              "type": "array",
+                              "items": {"type": "object"},
+                              "description": "Grouped list of column descriptors under table_path."
+                            }
+                          },
+                          "additionalProperties": true
+                        },
+                        "description": "Additional columns (<additionalColumns>) for tabular sections of an object-backed form attribute (e.g. Объект.Товары). Supports create, update, and remove."
                       },
                       "data_path": {
                         "type": "string",
