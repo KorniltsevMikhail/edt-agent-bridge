@@ -815,7 +815,7 @@ public class EdtInfobaseConnectService {
         if (standaloneInfobase == null) {
             return null;
         }
-        Config configuration = standaloneInfobase.getStandaloneServerConfiguration();
+        Config configuration = standaloneInfobase.getStandaloneServerConfiguration().orElse(null);
         if (configuration == null) {
             return null;
         }

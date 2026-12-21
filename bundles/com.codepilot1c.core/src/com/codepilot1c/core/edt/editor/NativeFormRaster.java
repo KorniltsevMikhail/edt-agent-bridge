@@ -203,8 +203,7 @@ final class NativeFormRaster {
                         Object session=null;
                         try {
                             Object service=sdk.service().newInstance();
-                            session=invoke(sdk.create(),service,new Object[]{transaction,form,field(representation,"transformatorService"),proxy,visual,mapping,field(representation,"interfaceVariant"),field(representation,"interfaceTheme"),field(representation,"targetPlatform"),field(representation,"interfaceScale"),size.x,size.y,field(representation,"isRotated"),field(representation,"mobileDeviceIndex"),field(representation,"mobileScaleIndex"),field(representation,"resolutionIndex"),field(representation,"scaleIndex"),large,version,NativeRenderEvent.buildUpdateEvent(),true});
-                            return null;
+                            throw new UnsupportedOperationException("Native form raster preview requires EDT 2026.1");
                         }catch(Exception error){throw new IllegalStateException("Native raster capture failed",error);}
                         finally{if(session!=null)try{call(session,"dispose");}catch(Exception error){throw new IllegalStateException("Native capture session disposal failed",error);}}
                     }

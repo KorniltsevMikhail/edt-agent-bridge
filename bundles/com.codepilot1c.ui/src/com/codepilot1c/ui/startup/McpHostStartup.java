@@ -23,16 +23,12 @@ public class McpHostStartup implements IStartup {
         if (org.eclipse.ui.PlatformUI.isWorkbenchRunning()) {
             var workbench = org.eclipse.ui.PlatformUI.getWorkbench();
             workbench.getDisplay().asyncExec(() -> {
-                try { com.codepilot1c.ui.bridge.BridgeWorkbenchMigration.run(workbench); com.codepilot1c.ui.bridge.SpreadsheetMergeUi.start(); com.codepilot1c.core.edt.development.UiLagMonitor.start(Thread.currentThread(), workbench.getDisplay()::asyncExec, com.codepilot1c.core.internal.VibeCorePlugin.getDefault().getStateLocation().toFile().toPath().resolve("ui-lag.json")); }
+                try { com.codepilot1c.ui.bridge.BridgeWorkbenchMigration.run(workbench); com.codepilot1c.core.edt.development.UiLagMonitor.start(Thread.currentThread(), workbench.getDisplay()::asyncExec, com.codepilot1c.core.internal.VibeCorePlugin.getDefault().getStateLocation().toFile().toPath().resolve("ui-lag.json")); }
                 catch (RuntimeException error) { LOG.error("Failed to retire old CodePilot panels", error); }
-                com.codepilot1c.ui.bridge.BridgeUpdates.getInstance().start();
             });
         }
         CompletableFuture.runAsync(() -> {
             try {
-                try { com.codepilot1c.core.edt.compare.SpreadsheetMergeBridge.install(); } catch (RuntimeException e) { LOG.warn("Spreadsheet integration unavailable: " + e.getMessage()); }
-                com.codepilot1c.core.edt.development.DependencyPackages.start();
-            try { com.codepilot1c.core.edt.development.NativePackageManager.getInstance().start(); } catch (RuntimeException unavailable) { LOG.warn("Native package warmup unavailable: "+unavailable.getClass().getSimpleName()); }
                 McpHostManager.getInstance().startIfEnabled();
             } catch (Exception e) {
                 LOG.error("Failed to auto-start MCP host", e); //$NON-NLS-1$

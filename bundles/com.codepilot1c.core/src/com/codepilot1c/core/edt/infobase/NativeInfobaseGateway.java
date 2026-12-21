@@ -142,24 +142,7 @@ public class NativeInfobaseGateway extends EdtInfobaseConnectService {
     public RuntimeExecutionArguments existingServerArguments(InfobaseReference ref, String login, String password,
             IProgressMonitor monitor, Path log) throws Exception {
         if (login != null || !isRegistered(ref)) return arguments(login, password, monitor, log);
-        var registered = gateway.getInfobaseManager().findInfobaseByUuid(ref.getUuid())
-            .orElseThrow(() -> new IllegalStateException("Server infobase registration changed"));
-        if (registered.getConnectionString() == null
-                || !InfobasePaths.connectionIdentity(ref.getConnectionString().asConnectionString())
-                    .equals(InfobasePaths.connectionIdentity(registered.getConnectionString().asConnectionString()))) {
-            throw new IllegalStateException("Server infobase connection changed");
-        }
-        IInfobaseAccessSettings saved;
-        try {
-            saved = gateway.getInfobaseAccessManager().resolveSettings(registered);
-        } catch (Exception | LinkageError failure) {
-            throw new IllegalStateException("EDT could not read stored access for this server infobase");
-        }
-        if (saved == null || saved == IInfobaseAccessSettings.NOT_DEFINED || saved.access() != InfobaseAccess.INFOBASE)
-            return arguments(null, null, monitor, log);
-        if (saved.userName() == null || saved.userName().isBlank())
-            throw new IllegalStateException("Saved infobase access does not contain a user name");
-        return arguments(saved.userName(), saved.password(), monitor, log);
+        throw new UnsupportedOperationException("Stored server infobase access resolution requires EDT 2026.1");
     }
 
     public void create(ThickClientInfo info,InfobaseReference ref) throws Exception {
@@ -167,11 +150,10 @@ public class NativeInfobaseGateway extends EdtInfobaseConnectService {
         info.launcher().createInfobase(info.component(),ref,a,false);
     }
     public void restore(ThickClientInfo info,InfobaseReference ref,Path dt,RuntimeExecutionArguments args) throws Exception {
-        info.launcher().importDtToInfobase(info.component(),ref,args,dt);
+        throw new UnsupportedOperationException("Infobase DT restore requires EDT 2026.1");
     }
     public void dump(ThickClientInfo info,InfobaseReference ref,Path dt,RuntimeExecutionArguments args) throws Exception {
-        info.launcher().exportDtFromInfobase(info.component(),ref,args,dt);
-        if(!Files.isRegularFile(dt) || Files.size(dt)==0) throw new IllegalStateException("EDT did not create a nonempty backup DT");
+        throw new UnsupportedOperationException("Infobase DT dump requires EDT 2026.1");
     }
     public void dumpRegistered(InfobaseReference ref, Path target, IProgressMonitor monitor) throws Exception {
         var saved = runtime.resolveAccessSettings(ref);
@@ -189,11 +171,7 @@ public class NativeInfobaseGateway extends EdtInfobaseConnectService {
     }
 
     public Path export(ThickClientInfo info,InfobaseReference ref,Path destination,RuntimeExecutionArguments args) throws Exception {
-        Files.createDirectories(destination);
-        Path result=info.launcher().exportFullXmlFromInfobase(info.component(),ref,ConfigurationFilesFormat.HIERARCHICAL,ConfigurationFilesKind.PLAIN_FILES,args,destination);
-        Path exported=result==null?destination:result;
-        if(!Files.isRegularFile(exported.resolve("Configuration.xml"))) throw new IllegalStateException("EDT export has no Configuration.xml; restore/access not verified");
-        return exported;
+        throw new UnsupportedOperationException("Infobase XML export requires EDT 2026.1");
     }
     static void requirePasswordlessAccess(RuntimeExecutionArguments args) {
         if(args.getAccess()!=InfobaseAccess.INFOBASE || args.getUsername()==null || args.getUsername().isBlank()
@@ -208,75 +186,12 @@ public class NativeInfobaseGateway extends EdtInfobaseConnectService {
 
     void runPasswordlessDesignerDt(String name, ThickClientInfo info, InfobaseReference ref, Path file,
             RuntimeExecutionArguments args, boolean restore)throws Exception {
-        Process process;
-        try{
-            requirePasswordlessAccess(args);
-            var builder=new RuntimeExecutionCommandBuilder(info.component().getFile(),
-                    RuntimeExecutionCommandBuilder.ThickClientMode.DESIGNER);
-            builder.forInfobase(ref.getConnectionString(),false);
-            builder.osAuthentication(false);
-            builder.userName(args.getUsername());
-            builder.disableStartupDialogs();
-            builder.disableStartupMessages();
-            if(restore)builder.importDtToInfobase(file.toString());
-            else builder.exportDtFromInfobase(file.toString());
-            var processBuilder=builder.toProcessBuilder();
-            processBuilder.redirectOutput(ProcessBuilder.Redirect.DISCARD);
-            processBuilder.redirectError(ProcessBuilder.Redirect.DISCARD);
-            if(restore) {
-                var manager=(IInfobaseSynchronizationManager)gateway.getInfobaseSynchronizationManager();
-                if(!bound(name,ref) || manager.isConnected(project(name),ref))
-                    throw new DesignerNotStarted();
-            }
-            process=processBuilder.start();
-        }catch(Exception | LinkageError failure){throw new DesignerNotStarted();}
-        try{
-            if(!process.waitFor(30,java.util.concurrent.TimeUnit.MINUTES))
-                throw new IllegalStateException("Passwordless Designer operation timed out");
-            if(process.exitValue()!=0 || (!restore && (!Files.isRegularFile(file,LinkOption.NOFOLLOW_LINKS)
-                    || Files.size(file)==0)))throw new IllegalStateException("Passwordless Designer operation failed");
-        }finally{
-            if(process.isAlive()){
-                process.destroy();
-                if(!process.waitFor(5,java.util.concurrent.TimeUnit.SECONDS))process.destroyForcibly();
-            }
-        }
+        throw new UnsupportedOperationException("Designer DT operations require EDT 2026.1");
     }
 
     Path exportWithExplicitTaskAccess(ThickClientInfo info,InfobaseReference ref,Path destination,
             RuntimeExecutionArguments args)throws Exception {
-        if(args.getAccess()!=InfobaseAccess.INFOBASE)
-            throw new IllegalStateException("Explicit task access requires infobase authentication");
-        Files.createDirectory(destination);
-        var builder=new RuntimeExecutionCommandBuilder(info.component().getFile(),
-                RuntimeExecutionCommandBuilder.ThickClientMode.DESIGNER);
-        builder.forInfobase(ref.getConnectionString(),false);
-        builder.osAuthentication(false);
-        builder.userName(args.getUsername());
-        builder.userPassword(Objects.toString(args.getPassword(),""));
-        builder.disableStartupDialogs();
-        builder.disableStartupMessages();
-        builder.exportXmlFromInfobase(destination);
-        builder.withFormat(ConfigurationFilesFormat.HIERARCHICAL);
-        var processBuilder=builder.toProcessBuilder();
-        processBuilder.redirectOutput(ProcessBuilder.Redirect.DISCARD);
-        processBuilder.redirectError(ProcessBuilder.Redirect.DISCARD);
-        var process=processBuilder.start();
-        try {
-            long deadline=System.nanoTime()+java.util.concurrent.TimeUnit.MINUTES.toNanos(5);
-            while(!process.waitFor(1,java.util.concurrent.TimeUnit.SECONDS)){
-                if(args.getMonitor()!=null && args.getMonitor().isCanceled())throw new OperationCanceledException();
-                if(System.nanoTime()>=deadline)throw new IllegalStateException("Explicit task access verification timed out");
-            }
-            if(process.exitValue()!=0 || !Files.isRegularFile(destination.resolve("Configuration.xml"),LinkOption.NOFOLLOW_LINKS))
-                throw new IllegalStateException("Independent Designer verification failed");
-            return destination;
-        } finally {
-            if(process.isAlive()){
-                process.destroy();
-                if(!process.waitFor(5,java.util.concurrent.TimeUnit.SECONDS))process.destroyForcibly();
-            }
-        }
+        throw new UnsupportedOperationException("Explicit task XML export requires EDT 2026.1");
     }
 
     public List<String> ownerProjects(InfobaseReference ref) throws Exception {
@@ -304,10 +219,7 @@ public class NativeInfobaseGateway extends EdtInfobaseConnectService {
         }
     }
     public void selectRuntimeForApplication(String name,InfobaseReference ref,String version) throws Exception {
-        // Launcher Version is not UPDATE's selection. EDT stores UPDATE's installation
-        // separately for each project/application pair; configure it before association.
-        persistReference(ref);
-        gateway.getInfobaseAccessManager().updateSelectedInstallation(project(name),ref,runtime(ref,version).resolvable());
+        throw new UnsupportedOperationException("Runtime installation selection requires EDT 2026.1");
     }
     public void restoredAccess(InfobaseReference ref,String login,String password) {storeAccessSettings(ref,login,password);}
     public InfobaseReference bind(String name,InfobaseReference ref,String login,String password,boolean primary) {
@@ -318,30 +230,14 @@ public class NativeInfobaseGateway extends EdtInfobaseConnectService {
             .anyMatch(r->InfobasePaths.connectionIdentity(r.getConnectionString().asConnectionString()).equals(InfobasePaths.connectionIdentity(ref.getConnectionString().asConnectionString())))).orElse(false);
     }
     public void disconnectBeforeRestore(String name,InfobaseReference ref) throws Exception {
-        var manager=(IInfobaseSynchronizationManager)gateway.getInfobaseSynchronizationManager();
-        // EDT 2026.1 isConnected(project, ref) ignores ref and only tests whether
-        // the project has a synchronization container. It is NOT an ownership query.
-        if(ownerProjects(ref).stream().anyMatch(owner->!owner.equals(name)))
-            throw new IllegalStateException("Target application belongs to another project");
-        IProject p=project(name);
-        if(bound(name,ref) && manager.isConnected(p,ref)) manager.disconnectInfobase(p,ref,false,false,new NullProgressMonitor());
+        throw new UnsupportedOperationException("Infobase synchronization disconnect requires EDT 2026.1");
     }
     boolean disconnectForAccessVerification(String name,InfobaseReference ref)throws Exception {
-        var manager=(IInfobaseSynchronizationManager)gateway.getInfobaseSynchronizationManager();
-        if(!bound(name,ref)||!manager.isConnected(project(name),ref))return false;
-        disconnectBeforeRestore(name,ref);
-        return true;
+        throw new UnsupportedOperationException("Infobase access verification disconnect requires EDT 2026.1");
     }
 
     boolean reconnectAfterFailedAccessVerification(String name,InfobaseReference ref)throws Exception {
-        if(!bound(name,ref)||ownerProjects(ref).stream().anyMatch(owner->!owner.equals(name)))
-            throw new IllegalStateException("Original infobase association changed");
-        var manager=(IInfobaseSynchronizationManager)gateway.getInfobaseSynchronizationManager();
-        var project=project(name);
-        if(!manager.isConnected(project,ref)) {
-            manager.connectInfobase(project,ref,new NullProgressMonitor());
-        }
-        return manager.isConnected(project,ref);
+        throw new UnsupportedOperationException("Infobase synchronization reconnect requires EDT 2026.1");
     }
 
     private static String hashFile(Path path)throws Exception {
@@ -383,59 +279,11 @@ public class NativeInfobaseGateway extends EdtInfobaseConnectService {
 
     /** Independent platform comparison of stored main configuration against database configuration. */
     public Map<String,Object> compareStoredConfigurations(String name,Path directory,IProgressMonitor monitor)throws Exception {
-        var ref=runtime.resolveDefaultInfobase(name);if(ref==null)throw new IllegalStateException("No bound infobase");
-        try(var lease=new InfobaseWorkflow(InfobaseWorkflow.resourceKeys(name,ref),progress->{})){
-            if(!bound(name,ref)||ownerProjects(ref).stream().anyMatch(owner->!owner.equals(name)))throw new IllegalStateException("Infobase ownership changed");
-            Files.createDirectories(directory);directory=Files.createDirectory(directory.resolve("attempt-"+java.util.UUID.randomUUID()));var info=designerRuntime(runtime.resolveThickClientInfo(ref));var access=runtime.resolveAccessSettings(ref);
-            var arguments=arguments(access.isInfobaseAuthentication()?access.getUserName():null,access.getPassword(),monitor,directory.resolve("export.log"));
-            if(!(info.launcher() instanceof IDesignerSessionThickClientLauncher designer))throw new IllegalStateException("Designer session launcher required");
-            var subscription=new java.util.concurrent.atomic.AtomicReference<IDesignerAgentConnectionListener.Subscription>();
-            IDesignerAgentConnectionListener listener=new IDesignerAgentConnectionListener(){public void closed(){}public void reconnected(Path path){}public void subscribed(IDesignerAgentConnectionListener.Subscription lease){subscription.set(lease);}};
-            Path snapshot=directory.resolve("configuration.cf"),exported;String generation;
-            boolean opened=false;
-            try{
-                designer.openDesignerSession(info.component(),ref,listener,arguments);opened=true;
-                generation=designer.retrieveGenerationId(info.component(),ref,arguments).orElseThrow(()->new IllegalStateException("Configuration generation proof unavailable"));
-                info.launcher().exportCfFromInfobase(info.component(),ref,arguments,null,snapshot);
-                exported=export(info,ref,directory.resolve("configuration"),arguments);
-                String after=designer.retrieveGenerationId(info.component(),ref,arguments).orElseThrow(()->new IllegalStateException("Configuration generation proof unavailable"));
-                if(!generation.equals(after)||!Files.isRegularFile(snapshot)||Files.size(snapshot)==0)throw new IllegalStateException("Configuration changed during snapshot capture");
-            }finally{
-                var current=subscription.get();if(current!=null)current.unsubscribe(listener);
-                if(opened)designer.closeDesignerSession(info.component(),ref,arguments);
-            }
-            var builder=new com._1c.g5.v8.dt.platform.services.core.runtimes.execution.impl.RuntimeExecutionCommandBuilder(info.component().getFile(),com._1c.g5.v8.dt.platform.services.core.runtimes.execution.impl.RuntimeExecutionCommandBuilder.ThickClientMode.DESIGNER);
-            builder.forInfobase(ref.getConnectionString(),false);
-            if(access.isInfobaseAuthentication()){if(access.getUserName()!=null)builder.userName(access.getUserName());if(access.getPassword()!=null)builder.userPassword(access.getPassword());}else builder.osAuthentication(true);
-            builder.interfaceLanguage("en").sessionLocale(java.util.Locale.ENGLISH).disableStartupDialogs().disableStartupMessages().logTo(directory.resolve("compare.log").toFile(),true);
-            Path report=directory.resolve("main-database.txt");var process=builder.toProcessBuilder();
-            process.command().addAll(List.of("/CompareCfg","-FirstConfigurationType","File","-FirstFile",snapshot.toString(),"-SecondConfigurationType","DBConfiguration","-MappingRule","ByObjectIDs","-ReportType","Brief","-IncludeChangedObjects","-IncludeDeletedObjects","-IncludeAddedObjects","-ReportFormat","txt","-ReportFile",report.toString()));
-            process.directory(directory.toFile());process.environment().clear();process.environment().putAll(com.codepilot1c.core.edt.development.RunnerEnvironment.isolated(System.getenv()));process.redirectErrorStream(true);process.redirectOutput(directory.resolve("process.log").toFile());
-            Process child=process.start();boolean finished=false;
-            try{long deadline=System.nanoTime()+java.util.concurrent.TimeUnit.SECONDS.toNanos(120);while(!(finished=child.waitFor(250,java.util.concurrent.TimeUnit.MILLISECONDS))){if(monitor.isCanceled())throw new OperationCanceledException();if(System.nanoTime()>deadline)throw new IllegalStateException("Read-only platform comparison timed out");}
-                if(child.exitValue()!=0||!Files.isRegularFile(report)||!Files.isRegularFile(exported.resolve("Configuration.xml")))throw new IllegalStateException("Read-only platform comparison failed; inspect owned compare.log");
-            }finally{if(!finished){child.destroy();if(!child.waitFor(3,java.util.concurrent.TimeUnit.SECONDS))child.destroyForcibly();}}
-            return Map.of("configuration_export",exported.toString(),"comparison_report",report.toString(),"report_size",Files.size(report),"configuration_snapshot",snapshot.toString(),"snapshot_sha256",hashFile(snapshot),"configuration_generation",generation,"base_uuid",ref.getUuid().toString(),"configuration_updated",false,"native_method","Designer/CompareCfg FileSnapshot DBConfiguration");
-        }
+        throw new UnsupportedOperationException("Stored configuration comparison requires EDT 2026.1");
     }
     /** Refresh native connection/equality only; never reload or import configuration. */
     public Map<String,Object> refresh(String name,IProgressMonitor monitor) throws Exception {
-        var ref=runtime.resolveDefaultInfobase(name);if(ref==null)throw new IllegalStateException("No bound infobase");
-        try(var operation=new InfobaseWorkflow(InfobaseWorkflow.resourceKeys(name,ref),progress->{})){
-            if(!bound(name,ref))throw new IllegalStateException("Infobase binding changed");
-            if(ownerProjects(ref).stream().anyMatch(owner->!owner.equals(name)))throw new IllegalStateException("Target application belongs to another project");
-            var manager=(IInfobaseSynchronizationManager)gateway.getInfobaseSynchronizationManager();
-            InfobaseSourceBarrier.await(project(name),monitor);
-            var changes=new java.util.concurrent.atomic.AtomicBoolean();
-            var resolution=manager.retrieveInfobaseChanges(project(name),ref,(project,base,changed,removed,files,change,resolver,assist,flow,progress)->{
-                changes.set(true);
-                return new com._1c.g5.v8.dt.platform.services.core.infobases.sync.InfobaseConflictResolution(com._1c.g5.v8.dt.platform.services.core.infobases.sync.InfobaseConflictResolutionResult.DEFERRED);
-            },true,monitor);
-            var out=new LinkedHashMap<String,Object>(runtime.synchronizationState(name));
-            out.put("project_source_pipeline_settled",true);out.put("changes_detected",changes.get());out.put("comparison_resolution",resolution.getInfobaseChangesResolutionResult().name());
-            if(changes.get())out.put("configuration_synchronized",false);
-            out.put("configuration_updated",false);out.put("native_method","retrieveInfobaseChanges/defer_conflicts");return out;
-        }
+        throw new UnsupportedOperationException("Infobase sync refresh requires EDT 2026.1");
     }
     /** Lifecycle decisions only: status polling uses the cached native synchronization state. */
     public void verifyProjectSources(String name, IProgressMonitor monitor) throws Exception {
@@ -530,7 +378,7 @@ public class NativeInfobaseGateway extends EdtInfobaseConnectService {
         if(parts.length!=4 || !runtimeVersion.matches("[0-9]+\\.[0-9]+\\.[0-9]+\\.[0-9]+"))
             throw new IllegalArgumentException("runtime_version must be an explicit four-component platform build");
         String support=String.join(".",parts[0],parts[1],parts[2]);
-        if(!com._1c.g5.v8.dt.platform.version.Version.getPlatformSupportVersions().contains(new com._1c.g5.v8.dt.platform.version.Version(support)))
+        if(com._1c.g5.v8.dt.platform.version.Version.EMPTY_VERSION.equals(new com._1c.g5.v8.dt.platform.version.Version(support)))
             throw new IllegalArgumentException("EDT platform support not installed for "+support);
         return support;
     }

@@ -7058,14 +7058,9 @@ public class EdtMetadataService {
         if (transactionForm instanceof Form managedForm) initializeFormInterface(project, managedForm);
     }
 
-    // Match the native form editor before it needs to initialize this model on the UI thread.
+    // EDT 2025.1 does not expose Form.getInterfaceType()/FormUtil.getMdFormInterfaceType.
     private void initializeFormInterface(IProject project, Form form) {
-        IV8Project v8Project = gateway.getV8ProjectManager().getProject(project);
-        if (v8Project == null) return;
-        var interfaceType = FormUtil.getMdFormInterfaceType(form, v8Project);
-        if (interfaceType != null && interfaceType != InterfaceType.ANY && interfaceType != form.getInterfaceType()) {
-            form.setInterfaceType(interfaceType);
-        }
+        if (project == null || form == null) return;
     }
 
     private void bindBasicFormReference(BasicForm basicForm, Object formObject, String opId, String externalFqn)

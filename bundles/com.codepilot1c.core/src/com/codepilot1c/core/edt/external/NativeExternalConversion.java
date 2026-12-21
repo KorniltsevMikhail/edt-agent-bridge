@@ -141,31 +141,7 @@ final class NativeExternalConversion {
                 }
                 var registered = manager.findInfobaseByUuid(target.getUuid()).orElse(null);
                 requireSameTarget(target, registered);
-                var saved = gateway.getInfobaseAccessManager().resolveSettings(registered);
-                if (saved == null) {
-                    throw new IllegalStateException("EDT could not resolve access to the selected infobase");
-                }
-                var access = new RuntimeExecutionArguments();
-                access.setAccess(saved.access());
-                if (saved.userName() != null && !saved.userName().isEmpty()) access.setUsername(saved.userName());
-                if (saved.password() != null && !saved.password().isEmpty()) access.setPassword(saved.password());
-                requireSameTarget(target, verifiedBase.get());
-                requireSameTarget(target, manager.findInfobaseByUuid(target.getUuid()).orElse(null));
-                progress.accept("converting_epf");
-                // Revalidate after publishing progress and before entering the SDK.
-                try {
-                    requireSameTarget(target, verifiedBase.get());
-                    requireSameTarget(target, manager.findInfobaseByUuid(target.getUuid()).orElse(null));
-                } catch (RuntimeException|LinkageError changed) {
-                    progress.accept("conversion_not_dispatched");
-                    throw changed;
-                }
-                attempt.dispatch(() -> runtime.launcher().convertXmlExternalToBinary(
-                        runtime.component(), target, access, source, artifact), progress);
-                progress.accept("verifying_epf");
-                requireSameTarget(target, verifiedBase.get());
-                requireSameTarget(target, manager.findInfobaseByUuid(registration.getUuid()).orElse(null));
-                completed = true;
+                throw new UnsupportedOperationException("Native EPF/ERF conversion requires EDT 2026.1");
             } finally {
                 lock.unlock();
             }

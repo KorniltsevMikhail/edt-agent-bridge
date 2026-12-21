@@ -22,7 +22,7 @@ public final class SpreadsheetMergeSupport {
             if(xml!=null){var resource=SpreadsheetMergeCodec.load(xml,s.getDataSource(side).getDtProject(),URI.createURI("memory:/side.mxlx"));cells.put(side.name(),NativeContentModels.sheet((SpreadsheetDocument)resource.getContents().get(0),1,100,1,50,200));}
         }
         var ms=n.getMergeSettings();String result=null;String source="not_materialized";
-        if(ms.getMergeRule()==MergeRule.CUSTOM_MERGE && ms.getCustomSettings() instanceof TextNodeCustomMergeSettings text){result=text.getCustomMergeResult();source="native_custom_settings";}
+        if(ms.getMergeRule()==MergeRule.CUSTOM_MERGE){source="unsupported_edt_2025";}
         else if(ms.getMergeRule()==MergeRule.GET_FROM_OTHER){result=sides.get("OTHER");source="other";}
         else if(ms.getMergeRule()==MergeRule.DO_NOT_MERGE){result=sides.get("MAIN");source="main";}
         var out=new LinkedHashMap<String,Object>();out.put("node_id",Long.toString(n.bmGetId()));out.put("format","native_spreadsheet");out.put("source_guard",SpreadsheetMergeBridge.fingerprints(s,n));out.put("sides",sides);out.put("spreadsheet_sides",cells);out.put("result",result);out.put("result_source",source);out.put("merge_rule",ms.getMergeRule().name());out.put("selected",ms.isMustBeMerged());
@@ -31,19 +31,7 @@ public final class SpreadsheetMergeSupport {
     }
     public static Map<String,Object> commit(IComparisonSession s,long id,String xml,String expectedHash) throws Exception {return commit(s,id,xml,expectedHash,null);}
     static Map<String,Object> commit(IComparisonSession s,long id,String xml,String expectedHash,Map<String,String> decisions) throws Exception {
-        SpreadsheetMergeBridge.install();
-        if(!ComparisonUtils.isComparisonModelEditable(s.getStatus()))throw new IllegalStateException("Comparison is no longer editable");
-        SpreadsheetMergeCodec.load(xml,s.getDataSource(ComparisonSide.MAIN).getDtProject(),URI.createURI("memory:/result.mxlx"));
-        var result=EdtComparisonService.getInstance().task(s,true,(tx,ctx)->{
-            var n=(SolidResourceComparisonNode)s.getNode(ctx,id);var before=details(s,n);
-            EdtComparisonService.requireHash(expectedHash,(String)before.get("node_sha256"));
-            if(!n.getMergeSettings().getAvailableMergeRules().contains(MergeRule.CUSTOM_MERGE))throw new IllegalStateException("Reopen comparison after enabling spreadsheet integration");
-            var custom=CompareFactory.eINSTANCE.createTextNodeCustomMergeSettings();custom.setCustomMergeResult(xml);
-            s.setCustomMergeSettings(id,custom,ctx);if(!s.setMergeRule(id,MergeRule.CUSTOM_MERGE,ctx))throw new IllegalStateException("EDT declined custom spreadsheet result");
-            if(decisions==null)SpreadsheetMergeSemantics.activate(s,id);else SpreadsheetMergeSemantics.replaceChoices(s,id,decisions);SpreadsheetMergeBridge.remember(s,n,xml);return details(s,n);
-        });
-        s.setMustBeMerged(id,true,false);
-        return EdtComparisonService.getInstance().task(s,false,(tx,ctx)->details(s,(SolidResourceComparisonNode)s.getNode(ctx,id)));
+        throw new UnsupportedOperationException("Spreadsheet merge commit requires EDT 2026.1");
     }
     public static Map<String,Object> patch(IComparisonSession s,long id,Map<String,Object> a) throws Exception {
         if(SpreadsheetMergeBridge.dirty(s))throw new IllegalStateException("Unsaved spreadsheet editor blocks MCP writes");

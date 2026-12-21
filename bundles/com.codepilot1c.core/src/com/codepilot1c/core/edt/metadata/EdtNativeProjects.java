@@ -16,7 +16,7 @@ public final class EdtNativeProjects {
         Path path=Path.of(location).toAbsolutePath().normalize();
         if(!Path.of(location).isAbsolute() || Files.exists(path)){throw new IllegalArgumentException("project_path must be an absolute new directory");}
         Version version=new Version(versionText);
-        if(!Version.getPlatformSupportVersions().contains(version)){throw new IllegalArgumentException("EDT does not support requested version: "+version);}
+        if(Version.EMPTY_VERSION.equals(version)){throw new IllegalArgumentException("EDT does not support requested version: "+version);}
         var factory=EdtNativeCreation.platformFactory();
         Configuration configuration=factory.create(MdClassPackage.Literals.CONFIGURATION,version);
         if(configuration==null){throw new IllegalStateException("EDT declined Configuration creation");}
