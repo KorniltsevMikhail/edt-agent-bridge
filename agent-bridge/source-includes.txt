@@ -797,3 +797,7 @@ bundles/com.codepilot1c.core/src/com/codepilot1c/core/tools/bsl/EdtSearchQueries
 bundles/com.codepilot1c.core/src/com/codepilot1c/core/tools/forms/EdtFormPropertyReferenceTool.java
 bundles/com.codepilot1c.core/src/com/codepilot1c/core/tools/bsl/EdtApplyFixTool.java
 bundles/com.codepilot1c.core/src/com/codepilot1c/core/edt/development/EdtQuickFixService.java
+bundles/com.codepilot1c.core/src/com/codepilot1c/core/edt/metadata/FormDynamicListHelper.java
+bundles/com.codepilot1c.core/src/com/codepilot1c/core/edt/metadata/FormConditionalAppearanceHelper.java
+bundles/com.codepilot1c.core/src/com/codepilot1c/core/tools/forms/InspectFormConditionalAppearanceTool.java
+bundles/com.codepilot1c.core/src/com/codepilot1c/core/tools/forms/MutateFormConditionalAppearanceTool.java

@@ -121,7 +121,7 @@ public class ApplyFormRecipeTool extends AbstractTool {
                       },
                       "set": {
                         "type": "object",
-                        "description": "Properties for an existing or new form attribute. Use valueType/type for attribute data type, not visual widget type."
+                        "description": "Properties for an existing or new form attribute. Use valueType/type for attribute data type, not visual widget type. For DynamicList attributes, extInfo (or direct keys) supports queryText, customQuery, dynamicDataRead, autoFillAvailableFields, autoSaveUserSettings, getInvisibleFieldPresentations, keyField, fields ([{action:'upsert'|'create'|'update'|'remove', dataPath, field, title}]), and parameters ([{action, name, title, useRestriction, expression}])."
                       }
                     },
                     "additionalProperties": true

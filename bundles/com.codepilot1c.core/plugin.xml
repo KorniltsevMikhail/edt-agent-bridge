@@ -33,6 +33,8 @@
     <tool class="com.codepilot1c.core.tools.development.EdtAgentMetricsTool" />
     <tool class="com.codepilot1c.core.tools.metadata.EdtDeletePreviewTool" />
     <tool class="com.codepilot1c.core.tools.metadata.EdtCreationDefaultsTool" />
+    <tool class="com.codepilot1c.core.tools.forms.InspectFormConditionalAppearanceTool" />
+    <tool class="com.codepilot1c.core.tools.forms.MutateFormConditionalAppearanceTool" />
     <tool class="com.codepilot1c.core.tools.editor.EdtWindowTool" />
     <tool class="com.codepilot1c.core.tools.editor.EdtEditorViewTool" />
     <tool class="com.codepilot1c.core.tools.editor.EdtEditorRegionsTool" />

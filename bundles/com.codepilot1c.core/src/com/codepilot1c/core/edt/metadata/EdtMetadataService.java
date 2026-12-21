@@ -1815,6 +1815,93 @@ public class EdtMetadataService {
         return result;
     }
 
+    public Map<String, Object> inspectFormConditionalAppearance(String projectName, String formFqn) {
+        String opId = LogSanitizer.newId("edt-form-ca-read"); //$NON-NLS-1$
+        if (projectName == null || projectName.isBlank() || formFqn == null || formFqn.isBlank()) {
+            throw new MetadataOperationException(
+                    MetadataOperationCode.INVALID_METADATA_CHANGE,
+                    "project and form_fqn are required", false); //$NON-NLS-1$
+        }
+        IProject project = requireProject(projectName.trim());
+        readinessChecker.ensureReady(project);
+        Configuration configuration = gateway.getConfigurationProvider().getConfiguration(project);
+        if (configuration == null && tryResolveExternalProject(project) == null) {
+            throw new MetadataOperationException(
+                    MetadataOperationCode.EDT_SERVICE_UNAVAILABLE,
+                    "Cannot resolve project configuration", false); //$NON-NLS-1$
+        }
+        var version = gateway.resolvePlatformVersion(project);
+        Map<String, Object> result = executeRead(project, tx -> {
+            IBmPlatformTransaction platformTx = asPlatformTransaction(tx);
+            Configuration txConfiguration = toTransactionConfigurationOrNull(tx, configuration);
+            MdObject resolved = resolveObjectForTransaction(project, platformTx, txConfiguration, formFqn.trim());
+            if (!(resolved instanceof BasicForm basicForm)) {
+                throw new MetadataOperationException(
+                        MetadataOperationCode.METADATA_NOT_FOUND,
+                        "Form metadata not found: " + formFqn, false); //$NON-NLS-1$
+            }
+            Form formModel = resolveManagedFormModel(basicForm, formFqn.trim());
+            Map<String, Object> data = new LinkedHashMap<>();
+            data.put("project", project.getName()); //$NON-NLS-1$
+            data.put("form_fqn", formFqn.trim()); //$NON-NLS-1$
+            data.putAll(FormConditionalAppearanceHelper.inspect(formModel, version));
+            return data;
+        });
+        LOG.info("[%s] inspectFormConditionalAppearance SUCCESS form=%s count=%s", opId, formFqn, result.get("count")); //$NON-NLS-1$
+        return result;
+    }
+
+    public Map<String, Object> mutateFormConditionalAppearance(
+            String projectName,
+            String formFqn,
+            List<Map<String, Object>> operations) {
+        String opId = LogSanitizer.newId("edt-form-ca-write"); //$NON-NLS-1$
+        if (projectName == null || projectName.isBlank() || formFqn == null || formFqn.isBlank()) {
+            throw new MetadataOperationException(
+                    MetadataOperationCode.INVALID_METADATA_CHANGE,
+                    "project and form_fqn are required", false); //$NON-NLS-1$
+        }
+        gateway.ensureMutationRuntimeAvailable();
+        IProject project = requireProject(projectName.trim());
+        readinessChecker.ensureReady(project);
+        Configuration configuration = gateway.getConfigurationProvider().getConfiguration(project);
+        if (configuration == null && tryResolveExternalProject(project) == null) {
+            throw new MetadataOperationException(
+                    MetadataOperationCode.EDT_SERVICE_UNAVAILABLE,
+                    "Cannot resolve project configuration", false); //$NON-NLS-1$
+        }
+        String normalizedFqn = formFqn.trim();
+        var version = gateway.resolvePlatformVersion(project);
+        repairConfigurationMissingUuids(project, opId);
+
+        Map<String, Object> outcome = executeWrite(project, transaction -> {
+            Configuration txConfiguration = toTransactionConfigurationOrNull(transaction, configuration);
+            MdObject resolved = resolveObjectForTransaction(project, transaction, txConfiguration, normalizedFqn);
+            if (!(resolved instanceof BasicForm basicForm)) {
+                throw new MetadataOperationException(
+                        MetadataOperationCode.METADATA_NOT_FOUND,
+                        "Form metadata not found: " + normalizedFqn, false); //$NON-NLS-1$
+            }
+            Form formModel = resolveManagedFormModel(basicForm, normalizedFqn);
+            List<String> summaries = FormConditionalAppearanceHelper.applyOperations(formModel, version, operations);
+            ensureUuidsRecursively(basicForm, opId, normalizedFqn);
+            Map<String, Object> out = new LinkedHashMap<>();
+            out.put("project", project.getName()); //$NON-NLS-1$
+            out.put("form_fqn", normalizedFqn); //$NON-NLS-1$
+            out.put("operations_applied", Integer.valueOf(summaries.size())); //$NON-NLS-1$
+            out.put("summaries", summaries); //$NON-NLS-1$
+            out.putAll(FormConditionalAppearanceHelper.inspect(formModel, version));
+            return out;
+        });
+
+        String topLevelFqn = extractTopLevelFqn(normalizedFqn);
+        forceExportTopLevelObject(project, topLevelFqn, opId);
+        verifyObjectPersisted(project, normalizedFqn, opId);
+        refreshProjectSafely(project);
+        LOG.info("[%s] mutateFormConditionalAppearance SUCCESS form=%s ops=%s", opId, normalizedFqn, outcome.get("operations_applied")); //$NON-NLS-1$
+        return outcome;
+    }
+
     public MetadataOperationResult addMetadataChild(AddMetadataChildRequest request) {
         String opId = LogSanitizer.newId("edt-child"); //$NON-NLS-1$
         long startedAt = System.currentTimeMillis();
@@ -3520,6 +3607,7 @@ public class EdtMetadataService {
     private EObject formExtension(EObject target) {
         if (target instanceof FormGroup group) return group.getExtInfo();
         if (target instanceof FormField field) return field.getExtInfo();
+        if (target instanceof FormAttribute attribute) return attribute.getExtInfo();
         return null;
     }
 
@@ -3786,14 +3874,39 @@ public class EdtMetadataService {
         }
 
         Object extInfoPatch = removeMapValueIgnoreCase(set, "extInfo", "ext_info"); //$NON-NLS-1$ //$NON-NLS-2$
-        Map<String, Object> extInfoSet = asMap(extInfoPatch);
+        Map<String, Object> extInfoSet = new LinkedHashMap<>(asMap(extInfoPatch));
+        List<String> dottedExtKeys = new ArrayList<>();
+        for (Map.Entry<String, Object> entry : set.entrySet()) {
+            String k = entry.getKey();
+            if (k != null && k.regionMatches(true, 0, "extInfo.", 0, 8)) { //$NON-NLS-1$
+                extInfoSet.put(k.substring(8), entry.getValue());
+                dottedExtKeys.add(k);
+            } else if (k != null && k.regionMatches(true, 0, "ext_info.", 0, 9)) { //$NON-NLS-1$
+                extInfoSet.put(k.substring(9), entry.getValue());
+                dottedExtKeys.add(k);
+            } else if (attribute.getExtInfo() instanceof DynamicListExtInfo
+                    && FormDynamicListHelper.isDynamicListDirectKey(k)) {
+                extInfoSet.put(k, entry.getValue());
+                dottedExtKeys.add(k);
+            }
+        }
+        for (String k : dottedExtKeys) {
+            set.remove(k);
+        }
         if (!extInfoSet.isEmpty()) {
             if (attribute.getExtInfo() == null) {
                 throw new MetadataOperationException(
                         MetadataOperationCode.INVALID_METADATA_CHANGE,
                         "Attribute extInfo is not initialized for patch", false); //$NON-NLS-1$
             }
-            applyFormPropertySet(attribute.getExtInfo(), extInfoSet);
+            if (attribute.getExtInfo() instanceof DynamicListExtInfo dynamicListExtInfo) {
+                FormDynamicListHelper.applyPatch(
+                        dynamicListExtInfo,
+                        extInfoSet,
+                        remaining -> applyFormPropertySet(dynamicListExtInfo, remaining));
+            } else {
+                applyFormPropertySet(attribute.getExtInfo(), extInfoSet);
+            }
         }
 
         if (!set.isEmpty()) {
@@ -4794,6 +4907,36 @@ public class EdtMetadataService {
         List<InspectFormLayoutResult.EventHandlerInfo> eventHandlers = collectEventHandlerInfosForTarget(formModel);
         if (!eventHandlers.isEmpty()) {
             result.put("eventHandlers", eventHandlers); //$NON-NLS-1$
+        }
+        if (formModel.getConditionalAppearance() != null) {
+            result.put("conditionalAppearanceCount", Integer.valueOf(formModel.getConditionalAppearance().getItems().size())); //$NON-NLS-1$
+        }
+        if (!formModel.getAttributes().isEmpty()) {
+            List<Map<String, Object>> attrList = new ArrayList<>();
+            for (FormAttribute attr : formModel.getAttributes()) {
+                if (attr == null) continue;
+                Map<String, Object> attrMap = new LinkedHashMap<>();
+                attrMap.put("id", Integer.valueOf(attr.getId())); //$NON-NLS-1$
+                attrMap.put("name", attr.getName()); //$NON-NLS-1$
+                if (attr.isMain()) {
+                    attrMap.put("main", Boolean.TRUE); //$NON-NLS-1$
+                }
+                if (attr.getExtInfo() != null) {
+                    attrMap.put("extInfoType", attr.getExtInfo().eClass().getName()); //$NON-NLS-1$
+                    if (attr.getExtInfo() instanceof DynamicListExtInfo dl) {
+                        attrMap.put("dynamicList", FormDynamicListHelper.inspect(dl)); //$NON-NLS-1$
+                    }
+                }
+                if (!attr.getColumns().isEmpty()) {
+                    List<String> colNames = new ArrayList<>();
+                    for (FormAttributeColumn col : attr.getColumns()) {
+                        if (col != null && col.getName() != null) colNames.add(col.getName());
+                    }
+                    attrMap.put("columns", colNames); //$NON-NLS-1$
+                }
+                attrList.add(attrMap);
+            }
+            result.put("attributes", attrList); //$NON-NLS-1$
         }
         return result;
     }
