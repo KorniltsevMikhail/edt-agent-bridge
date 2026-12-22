@@ -36,7 +36,7 @@ public class UpdateMetadataTool extends AbstractTool {
                 },
                 "target_fqn": {
                   "type": "string",
-                  "description": "FQN already existing metadata object to change. Do not use for new object creation."
+                  "description": "FQN of an existing metadata object to change, or root 'Configuration' / 'Configuration.<Name>' for Configuration.mdo properties (e.g. version, comment, vendor, copyright, synonym). Do not use for new object creation."
                 },
                 "changes": {
                   "type": "object",

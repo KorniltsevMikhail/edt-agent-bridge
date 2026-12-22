@@ -5754,7 +5754,11 @@ public class EdtMetadataService {
             }
             applyObjectChanges(txConfiguration, target, request.changes(), request.targetFqn(),
                     transaction, capturedTypes, platformVersion);
-            ensureUuidsRecursively(target, opId, request.targetFqn());
+            if (target instanceof Configuration) {
+                assignUuidIfMissing(target, opId, request.targetFqn());
+            } else {
+                ensureUuidsRecursively(target, opId, request.targetFqn());
+            }
             persistenceFqn[0] = request.targetFqn();
             return request.targetFqn();
         });
@@ -5946,6 +5950,7 @@ public class EdtMetadataService {
         Configuration configuration=gateway.getConfigurationProvider().getConfiguration(project);
         MdObject target=executeRead(project,tx->{Configuration c=tx.toTransactionObject(configuration);return resolveByFqn(c==null?configuration:c,fqn);});
         if(target==null){throw new IllegalArgumentException("Metadata not found: "+fqn);}
+        if(target instanceof Configuration){throw new IllegalArgumentException("Root Configuration object cannot be renamed via edt_rename_metadata");}
         if(target instanceof BasicForm){throw new IllegalArgumentException("Owned forms require form-aware refactoring; this tool handles metadata objects and their metadata children");}
         String renamed=fqn.substring(0,fqn.lastIndexOf('.')+1)+newName;
         return EdtNativeRefactoring.rename(target,newName,changes->{
@@ -5970,6 +5975,7 @@ public class EdtMetadataService {
         Configuration configuration=gateway.getConfigurationProvider().getConfiguration(project);
         MdObject target=executeRead(project,tx->{Configuration c=tx.toTransactionObject(configuration);return resolveByFqn(c==null?configuration:c,targetFqn);});
         if(target==null){throw new MetadataOperationException(MetadataOperationCode.METADATA_NOT_FOUND,"Metadata not found: "+targetFqn,false);}
+        if(target instanceof Configuration){throw new MetadataOperationException(MetadataOperationCode.INVALID_METADATA_CHANGE,"Root Configuration object cannot be deleted",false);}
         if(target instanceof BasicForm){return Map.of("strategy","form-owner-cleanup","target_fqn",targetFqn,"note","Owned form deletion uses owner/content cleanup; inspect references separately.");}
         return EdtNativeRefactoring.delete(target,EdtNativeRefactoring::preview);
     }
@@ -5997,6 +6003,7 @@ public class EdtMetadataService {
             Configuration txConfiguration=tx.toTransactionObject(configuration);
             MdObject target=resolveByFqn(txConfiguration==null?configuration:txConfiguration,targetFqn);
             if(target==null){throw new MetadataOperationException(MetadataOperationCode.METADATA_NOT_FOUND,"Metadata object not found: "+targetFqn,false);}
+            if(target instanceof Configuration){throw new MetadataOperationException(MetadataOperationCode.INVALID_METADATA_CHANGE,"Root Configuration object cannot be deleted",false);}
             if(!request.recursive() && hasNestedMetadataChildren(target)){throw new MetadataOperationException(MetadataOperationCode.METADATA_DELETE_CONFLICT,"Metadata has nested children; use recursive=true",false);}
             return target;
         });
@@ -7923,7 +7930,18 @@ public class EdtMetadataService {
 
     private MdObject resolveByFqn(Configuration configuration, String fqn) {
         LOG.debug("resolveByFqn: %s", fqn); //$NON-NLS-1$
-        String[] parts = fqn != null ? fqn.split("\\.") : new String[0]; //$NON-NLS-1$
+        String trimmed = fqn != null ? fqn.trim() : ""; //$NON-NLS-1$
+        String[] parts = !trimmed.isEmpty() ? trimmed.split("\\.") : new String[0]; //$NON-NLS-1$
+        if (parts.length == 1 && isConfigurationToken(parts[0])) {
+            return configuration;
+        }
+        if (parts.length == 2 && isConfigurationToken(parts[0])) {
+            if (configuration != null && configuration.getName() != null
+                    && parts[1].trim().equalsIgnoreCase(configuration.getName())) {
+                return configuration;
+            }
+            return null;
+        }
         if (parts.length < 2) {
             throw new MetadataOperationException(
                     MetadataOperationCode.METADATA_PARENT_NOT_FOUND,
@@ -11869,7 +11887,24 @@ public class EdtMetadataService {
         return parts.length == 2;
     }
 
+    private boolean isConfigurationToken(String token) {
+        String normalized = normalizeToken(token);
+        return "configuration".equals(normalized) || "конфигурация".equals(normalized); //$NON-NLS-1$ //$NON-NLS-2$
+    }
+
+    private boolean isConfigurationRootFqn(String fqn) {
+        if (fqn == null || fqn.isBlank()) {
+            return false;
+        }
+        String[] parts = fqn.trim().split("\\."); //$NON-NLS-1$
+        return (parts.length == 1 && isConfigurationToken(parts[0]))
+                || (parts.length == 2 && isConfigurationToken(parts[0]) && !parts[1].isBlank());
+    }
+
     private String extractTopLevelFqn(String fqn) {
+        if (isConfigurationRootFqn(fqn)) {
+            return "Configuration"; //$NON-NLS-1$
+        }
         String[] parts = fqn != null ? fqn.split("\\.") : new String[0]; //$NON-NLS-1$
         if (parts.length < 2) {
             throw new MetadataOperationException(
