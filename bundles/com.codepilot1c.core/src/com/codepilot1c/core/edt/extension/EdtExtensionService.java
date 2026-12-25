@@ -26,6 +26,7 @@ import com._1c.g5.v8.dt.metadata.mdclass.CompatibilityMode;
 import com._1c.g5.v8.dt.metadata.mdclass.Configuration;
 import com._1c.g5.v8.dt.metadata.mdclass.MdClassFactory;
 import com._1c.g5.v8.dt.metadata.mdclass.MdObject;
+import com._1c.g5.v8.dt.metadata.mdclass.Subsystem;
 import com._1c.g5.v8.dt.metadata.mdclass.extension.type.MdPropertyState;
 import com._1c.g5.v8.dt.platform.version.Version;
 import com.codepilot1c.core.edt.BmObjectHelper;
@@ -615,6 +616,18 @@ public class EdtExtensionService {
 
     private MdObject findNestedChild(MdObject parent, String marker, String childName) {
         String normalizedMarker = normalize(marker);
+        if (parent instanceof Subsystem parentSubsystem
+                && (normalizedMarker.isBlank() || isSubsystemMarker(normalizedMarker))) {
+            List<Subsystem> nested = parentSubsystem.getSubsystems();
+            if (nested != null) {
+                for (Subsystem child : nested) {
+                    if (child != null && !child.eIsProxy()
+                            && childName != null && childName.equalsIgnoreCase(safe(child.getName()))) {
+                        return child;
+                    }
+                }
+            }
+        }
         for (EStructuralFeature feature : parent.eClass().getEAllStructuralFeatures()) {
             if (!(feature instanceof EReference reference) || !reference.isContainment() || !reference.isMany()) {
                 continue;
@@ -637,6 +650,13 @@ public class EdtExtensionService {
             }
         }
         return null;
+    }
+
+    private boolean isSubsystemMarker(String normalizedMarker) {
+        return "subsystem".equals(normalizedMarker) //$NON-NLS-1$
+                || "subsystems".equals(normalizedMarker) //$NON-NLS-1$
+                || "подсистема".equals(normalizedMarker) //$NON-NLS-1$
+                || "подсистемы".equals(normalizedMarker); //$NON-NLS-1$
     }
 
     private boolean matchesMarker(String marker, String featureName, String className) {

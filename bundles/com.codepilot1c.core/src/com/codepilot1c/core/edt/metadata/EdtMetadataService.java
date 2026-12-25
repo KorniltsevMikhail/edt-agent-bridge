@@ -131,6 +131,7 @@ import com._1c.g5.v8.dt.metadata.mdclass.CommonPicture;
 import com._1c.g5.v8.dt.metadata.mdclass.Configuration;
 import com._1c.g5.v8.dt.metadata.mdclass.DataProcessor;
 import com._1c.g5.v8.dt.metadata.mdclass.Document;
+import com._1c.g5.v8.dt.metadata.mdclass.Subsystem;
 import com._1c.g5.v8.dt.metadata.mdclass.FormType;
 import com._1c.g5.v8.dt.metadata.mdclass.HTTPMethod;
 import com._1c.g5.v8.dt.metadata.mdclass.URLTemplate;
@@ -5731,6 +5732,8 @@ public class EdtMetadataService {
         // Standard attributes live outside the MdObject tree, so export/post-verify must run on
         // their owner: resolveByFqn cannot find <Owner>.StandardAttribute.<Name>.
         final String[] persistenceFqn = new String[1];
+        final LinkedHashSet<String> extraExportFqns = new LinkedHashSet<>();
+        final LinkedHashSet<String> extraVerifyFqns = new LinkedHashSet<>();
 
         String targetFqn = executeWrite(project, transaction -> {
             Configuration txConfiguration = transaction.toTransactionObject(configuration);
@@ -5753,20 +5756,29 @@ public class EdtMetadataService {
                         "Metadata object not found: " + request.targetFqn(), false); //$NON-NLS-1$
             }
             applyObjectChanges(txConfiguration, target, request.changes(), request.targetFqn(),
-                    transaction, capturedTypes, platformVersion);
+                    transaction, capturedTypes, platformVersion, extraExportFqns, extraVerifyFqns, opId);
             if (target instanceof Configuration) {
                 assignUuidIfMissing(target, opId, request.targetFqn());
             } else {
                 ensureUuidsRecursively(target, opId, request.targetFqn());
             }
+            recordExportTopFqn(target, request.targetFqn(), extraExportFqns);
             persistenceFqn[0] = request.targetFqn();
             return request.targetFqn();
         });
 
         String fqnForPersistence = persistenceFqn[0] != null ? persistenceFqn[0] : targetFqn;
         String topLevelFqn = extractTopLevelFqn(fqnForPersistence);
-        forceExportTopLevelObject(project, topLevelFqn, opId);
+        LinkedHashSet<String> exportTopFqns = new LinkedHashSet<>();
+        exportTopFqns.add(topLevelFqn);
+        exportTopFqns.addAll(extraExportFqns);
+        forceExportTopLevelObjects(project, exportTopFqns, opId);
         verifyObjectPersisted(project, fqnForPersistence, opId);
+        for (String extraFqn : extraVerifyFqns) {
+            if (!extraFqn.equalsIgnoreCase(fqnForPersistence)) {
+                verifyObjectPersisted(project, extraFqn, opId);
+            }
+        }
         refreshProjectSafely(project);
         LOG.info("[%s] updateMetadata SUCCESS in %s target=%s", opId, // $NON-NLS-1$
                 LogSanitizer.formatDuration(System.currentTimeMillis() - startedAt),
@@ -8183,6 +8195,20 @@ public class EdtMetadataService {
 
     private MdObject findNestedChild(MdObject parent, String marker, String childName) {
         String normalizedMarker = normalizeToken(marker);
+        // Subsystem.subsystems is a non-containment EReference in EDT's EMF model because each
+        // nested Subsystem is an independent BM top object with its own .mdo file.
+        if (parent instanceof Subsystem parentSubsystem
+                && (normalizedMarker.isBlank() || isSubsystemMarker(normalizedMarker))) {
+            List<Subsystem> nested = parentSubsystem.getSubsystems();
+            if (nested != null) {
+                for (Subsystem child : nested) {
+                    if (child != null && !child.eIsProxy()
+                            && childName != null && childName.equalsIgnoreCase(child.getName())) {
+                        return child;
+                    }
+                }
+            }
+        }
         for (EStructuralFeature feature : parent.eClass().getEAllStructuralFeatures()) {
             if (!(feature instanceof EReference reference) || !reference.isContainment() || !reference.isMany()) {
                 continue;
@@ -8801,7 +8827,6 @@ public class EdtMetadataService {
         return value instanceof String str && !str.isBlank() ? str : null;
     }
 
-    @SuppressWarnings("unchecked")
     private void applyObjectChanges(
             Configuration configuration,
             MdObject target,
@@ -8810,6 +8835,23 @@ public class EdtMetadataService {
             IBmPlatformTransaction transaction,
             Map<String, TypeItem> preResolvedTypes,
             String platformVersion
+    ) {
+        applyObjectChanges(configuration, target, changes, targetFqn, transaction, preResolvedTypes,
+                platformVersion, null, null, null);
+    }
+
+    @SuppressWarnings("unchecked")
+    private void applyObjectChanges(
+            Configuration configuration,
+            MdObject target,
+            Map<String, Object> changes,
+            String targetFqn,
+            IBmPlatformTransaction transaction,
+            Map<String, TypeItem> preResolvedTypes,
+            String platformVersion,
+            Set<String> extraExportFqns,
+            Set<String> extraVerifyFqns,
+            String opId
     ) {
         Map<String, Object> setChanges = normalizeSetChangesForTarget(target, asMap(changes.get("set"))); //$NON-NLS-1$
         List<?> unsetChanges = changes.get("unset") instanceof List<?> list ? list : List.of(); //$NON-NLS-1$
@@ -8906,7 +8948,8 @@ public class EdtMetadataService {
             allChildOps = new ArrayList<>(childOps);
             allChildOps.addAll(syntheticChildOps);
         }
-        applyChildOperations(configuration, targetFqn, allChildOps, transaction, preResolvedTypes, platformVersion);
+        applyChildOperations(configuration, targetFqn, allChildOps, transaction, preResolvedTypes, platformVersion,
+                extraExportFqns, extraVerifyFqns, opId);
     }
 
     private Map<String, Object> normalizeSetChangesForTarget(MdObject target, Map<String, Object> rawSetChanges) {
@@ -9123,7 +9166,10 @@ public class EdtMetadataService {
             List<Map<String, Object>> childOps,
             IBmPlatformTransaction transaction,
             Map<String, TypeItem> preResolvedTypes,
-            String platformVersion
+            String platformVersion,
+            Set<String> extraExportFqns,
+            Set<String> extraVerifyFqns,
+            String opId
     ) {
         for (Map<String, Object> op : childOps) {
             String opType = asString(op.get("op")); //$NON-NLS-1$
@@ -9165,8 +9211,22 @@ public class EdtMetadataService {
 
 
             switch (normalizedOp) {
-                case "renamechild", "rename" -> renameChildObject(child, childFqn, asString(op.get("new_name"))); //$NON-NLS-1$ //$NON-NLS-2$
+                case "renamechild", "rename" -> { //$NON-NLS-1$ //$NON-NLS-2$
+                    if (child instanceof Subsystem) {
+                        throw new MetadataOperationException(
+                                MetadataOperationCode.INVALID_METADATA_CHANGE,
+                                "Renaming nested Subsystem via children_ops is not supported; " //$NON-NLS-1$
+                                        + "use edt_rename_metadata on " + childFqn, false); //$NON-NLS-1$
+                    }
+                    renameChildObject(child, childFqn, asString(op.get("new_name"))); //$NON-NLS-1$
+                }
                 case "deletechild", "delete", "remove" -> { //$NON-NLS-1$ //$NON-NLS-2$
+                    if (child instanceof Subsystem) {
+                        throw new MetadataOperationException(
+                                MetadataOperationCode.INVALID_METADATA_CHANGE,
+                                "Deleting nested Subsystem via children_ops is not supported; " //$NON-NLS-1$
+                                        + "use delete_metadata on " + childFqn, false); //$NON-NLS-1$
+                    }
                     boolean recursive = asBoolean(op.get("recursive")); //$NON-NLS-1$
                     if (!recursive && hasNestedMetadataChildren(child)) {
                         throw new MetadataOperationException(
@@ -9209,7 +9269,15 @@ public class EdtMetadataService {
                         }
                     }
                     applyObjectChanges(configuration, child, nestedChanges, childFqn,
-                            transaction, preResolvedTypes, platformVersion);
+                            transaction, preResolvedTypes, platformVersion,
+                            extraExportFqns, extraVerifyFqns, opId);
+                    if (child instanceof Subsystem) {
+                        ensureUuidsRecursively(child, opId, childFqn);
+                        recordExportTopFqn(child, childFqn, extraExportFqns);
+                        if (extraVerifyFqns != null) {
+                            extraVerifyFqns.add(childFqn);
+                        }
+                    }
                 }
                 default -> throw new MetadataOperationException(
                         MetadataOperationCode.INVALID_METADATA_CHANGE,
@@ -9332,9 +9400,46 @@ public class EdtMetadataService {
         if (targetFqn == null || childFqn == null) {
             return false;
         }
-        return childFqn.length() > targetFqn.length()
-                && childFqn.startsWith(targetFqn)
-                && childFqn.charAt(targetFqn.length()) == '.';
+        String trimmedTarget = targetFqn.trim();
+        String trimmedChild = childFqn.trim();
+        if (trimmedTarget.isEmpty() || trimmedChild.isEmpty()) {
+            return false;
+        }
+        if (trimmedChild.length() > trimmedTarget.length()
+                && trimmedChild.regionMatches(true, 0, trimmedTarget, 0, trimmedTarget.length())
+                && trimmedChild.charAt(trimmedTarget.length()) == '.') {
+            return true;
+        }
+        String[] targetParts = trimmedTarget.split("\\."); //$NON-NLS-1$
+        String[] childParts = trimmedChild.split("\\."); //$NON-NLS-1$
+        if (childParts.length <= targetParts.length) {
+            return false;
+        }
+        for (int i = 0; i < targetParts.length; i++) {
+            if (i % 2 == 0 && isSubsystemMarker(targetParts[i]) && isSubsystemMarker(childParts[i])) {
+                continue;
+            }
+            if (!targetParts[i].equalsIgnoreCase(childParts[i])) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private void recordExportTopFqn(MdObject object, String fallbackFqn, Set<String> exportFqns) {
+        if (exportFqns == null) {
+            return;
+        }
+        if (object instanceof IBmObject bmObject) {
+            String bmTopFqn = BmObjectHelper.safeTopFqn(bmObject);
+            if (bmTopFqn != null && !bmTopFqn.isBlank()) {
+                exportFqns.add(bmTopFqn);
+                return;
+            }
+        }
+        if (fallbackFqn != null && !fallbackFqn.isBlank()) {
+            exportFqns.add(extractTopLevelFqn(fallbackFqn));
+        }
     }
 
     /**
@@ -11721,6 +11826,11 @@ public class EdtMetadataService {
     }
 
     private boolean hasNestedMetadataChildren(MdObject target) {
+        if (target instanceof Subsystem subsystem
+                && subsystem.getSubsystems() != null
+                && !subsystem.getSubsystems().isEmpty()) {
+            return true;
+        }
         for (EStructuralFeature feature : target.eClass().getEAllStructuralFeatures()) {
             if (!(feature instanceof EReference reference) || !reference.isContainment()) {
                 continue;
@@ -11901,15 +12011,34 @@ public class EdtMetadataService {
                 || (parts.length == 2 && isConfigurationToken(parts[0]) && !parts[1].isBlank());
     }
 
+    private boolean isSubsystemMarker(String token) {
+        String normalized = normalizeToken(token);
+        return "subsystem".equals(normalized) //$NON-NLS-1$
+                || "subsystems".equals(normalized) //$NON-NLS-1$
+                || "подсистема".equals(normalized) //$NON-NLS-1$
+                || "подсистемы".equals(normalized); //$NON-NLS-1$
+    }
+
     private String extractTopLevelFqn(String fqn) {
         if (isConfigurationRootFqn(fqn)) {
             return "Configuration"; //$NON-NLS-1$
         }
-        String[] parts = fqn != null ? fqn.split("\\.") : new String[0]; //$NON-NLS-1$
+        String trimmed = fqn != null ? fqn.trim() : ""; //$NON-NLS-1$
+        String[] parts = !trimmed.isEmpty() ? trimmed.split("\\.") : new String[0]; //$NON-NLS-1$
         if (parts.length < 2) {
             throw new MetadataOperationException(
                     MetadataOperationCode.METADATA_NOT_FOUND,
                     "Invalid metadata FQN: " + fqn, false); //$NON-NLS-1$
+        }
+        if (isSubsystemMarker(parts[0])) {
+            StringBuilder nested = new StringBuilder("Subsystem.").append(parts[1]); //$NON-NLS-1$
+            for (int i = 2; i + 1 < parts.length; i += 2) {
+                if (!isSubsystemMarker(parts[i])) {
+                    break;
+                }
+                nested.append(".Subsystem.").append(parts[i + 1]); //$NON-NLS-1$
+            }
+            return nested.toString();
         }
         return parts[0] + "." + parts[1]; //$NON-NLS-1$
     }
@@ -12697,6 +12826,10 @@ public class EdtMetadataService {
     }
 
     private boolean forceExportTopLevelObject(IProject project, String fqn, String opId) {
+        return forceExportTopLevelObjects(project, fqn == null ? List.of() : List.of(fqn), opId);
+    }
+
+    private boolean forceExportTopLevelObjects(IProject project, Collection<String> fqns, String opId) {
         IBmModelManager modelManager = gateway.getBmModelManager();
         IDtProjectManager projectManager = gateway.getDtProjectManager();
         IDtProject dtProject = projectManager.getDtProject(project);
@@ -12706,7 +12839,8 @@ public class EdtMetadataService {
                     "Cannot resolve DT project for force export: " + project.getName(), false); //$NON-NLS-1$
         }
 
-        List<String> targets = buildExportTargets(fqn);
+        List<String> targets = buildExportTargets(fqns);
+        String summaryFqn = targets.isEmpty() ? "Configuration" : String.join(", ", targets); //$NON-NLS-1$ //$NON-NLS-2$
         boolean exported = false;
         try {
             exported = modelManager.forceExport(dtProject, targets);
@@ -12714,41 +12848,64 @@ public class EdtMetadataService {
             LOG.warn("[%s] forceExport(List) failed for %s: %s", opId, targets, e.getMessage()); //$NON-NLS-1$
         }
         if (!exported) {
-            try {
-                exported = modelManager.forceExport(dtProject, fqn);
-            } catch (RuntimeException e) {
-                LOG.warn("[%s] forceExport(String) failed for %s: %s", opId, fqn, e.getMessage()); //$NON-NLS-1$
-            }
-        }
-        if (!exported) {
-            try {
-                exported = modelManager.forceExport(dtProject, "Configuration"); //$NON-NLS-1$
-            } catch (RuntimeException e) {
-                LOG.warn("[%s] forceExport(String) failed for Configuration: %s", opId, e.getMessage()); //$NON-NLS-1$
+            for (String target : targets) {
+                try {
+                    if (modelManager.forceExport(dtProject, target)) {
+                        exported = true;
+                    }
+                } catch (RuntimeException e) {
+                    LOG.warn("[%s] forceExport(String) failed for %s: %s", opId, target, e.getMessage()); //$NON-NLS-1$
+                }
             }
         }
         if (!exported) {
             throw new MetadataOperationException(
                 MetadataOperationCode.EDT_TRANSACTION_FAILED,
-                "forceExport did not schedule export tasks for " + fqn, true); //$NON-NLS-1$
+                "forceExport did not schedule export tasks for " + summaryFqn, true); //$NON-NLS-1$
         }
 
         LOG.debug("[%s] forceExport targets=%s result=%s", opId, targets, exported); //$NON-NLS-1$
         // Non-short-circuiting so the flush step always runs even if the first wait timed out.
-        boolean derivedDataReady = waitExportDerivedData(dtProject, opId, fqn);
-        derivedDataReady &= flushDerivedDataPipeline(dtProject, opId, fqn);
+        boolean derivedDataReady = waitExportDerivedData(dtProject, opId, summaryFqn);
+        derivedDataReady &= flushDerivedDataPipeline(dtProject, opId, summaryFqn);
         modelManager.waitModelSynchronization(project);
         LOG.debug("[%s] waitModelSynchronization completed for project=%s", opId, project.getName()); //$NON-NLS-1$
         return derivedDataReady;
     }
 
-    private List<String> buildExportTargets(String fqn) {
+    private List<String> buildExportTargets(Collection<String> fqns) {
         LinkedHashSet<String> targets = new LinkedHashSet<>();
-        if (fqn != null && !fqn.isBlank()) {
-            targets.add(fqn);
+        if (fqns != null) {
+            for (String fqn : fqns) {
+                addExportTargetWithSubsystemAncestors(targets, fqn);
+            }
         }
         targets.add("Configuration"); //$NON-NLS-1$
         return List.copyOf(targets);
+    }
+
+    private void addExportTargetWithSubsystemAncestors(Set<String> targets, String fqn) {
+        if (fqn == null || fqn.isBlank()) {
+            return;
+        }
+        String trimmed = fqn.trim();
+        targets.add(trimmed);
+        String[] parts = trimmed.split("\\."); //$NON-NLS-1$
+        if (parts.length < 4 || parts.length % 2 != 0 || !isSubsystemMarker(parts[0])) {
+            return;
+        }
+        for (int i = 2; i < parts.length; i += 2) {
+            if (!isSubsystemMarker(parts[i])) {
+                return;
+            }
+        }
+        for (int len = parts.length - 2; len >= 2; len -= 2) {
+            StringBuilder ancestor = new StringBuilder("Subsystem.").append(parts[1]); //$NON-NLS-1$
+            for (int i = 2; i < len; i += 2) {
+                ancestor.append(".Subsystem.").append(parts[i + 1]); //$NON-NLS-1$
+            }
+            targets.add(ancestor.toString());
+        }
     }
 
     private boolean waitExportDerivedData(IDtProject dtProject, String opId, String fqn) {

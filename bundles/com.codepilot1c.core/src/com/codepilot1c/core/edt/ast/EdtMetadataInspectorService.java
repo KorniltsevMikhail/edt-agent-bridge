@@ -18,6 +18,7 @@ import com._1c.g5.v8.bm.core.IBmObject;
 import com._1c.g5.v8.dt.core.platform.IConfigurationProvider;
 import com._1c.g5.v8.dt.metadata.mdclass.Configuration;
 import com._1c.g5.v8.dt.metadata.mdclass.MdObject;
+import com._1c.g5.v8.dt.metadata.mdclass.Subsystem;
 import com.codepilot1c.core.edt.BmObjectHelper;
 import com.codepilot1c.core.edt.metadata.MetadataConfigurationCollections;
 import com.codepilot1c.core.edt.metadata.MetadataKind;
@@ -212,6 +213,18 @@ public class EdtMetadataInspectorService {
      */
     private MdObject findChildObject(MdObject parent, String marker, String childName) {
         String normalizedMarker = normalizeToken(marker);
+        if (parent instanceof Subsystem parentSubsystem
+                && (normalizedMarker.isEmpty() || isSubsystemMarker(normalizedMarker))) {
+            List<Subsystem> nested = parentSubsystem.getSubsystems();
+            if (nested != null) {
+                for (Subsystem child : nested) {
+                    if (child != null && !child.eIsProxy()
+                            && childName != null && childName.equalsIgnoreCase(child.getName())) {
+                        return child;
+                    }
+                }
+            }
+        }
         for (EReference reference : parent.eClass().getEAllReferences()) {
             if (!reference.isContainment() || !reference.isMany()) {
                 continue;
@@ -230,6 +243,13 @@ public class EdtMetadataInspectorService {
             }
         }
         return null;
+    }
+
+    private boolean isSubsystemMarker(String normalizedMarker) {
+        return "subsystem".equals(normalizedMarker) //$NON-NLS-1$
+                || "subsystems".equals(normalizedMarker) //$NON-NLS-1$
+                || "подсистема".equals(normalizedMarker) //$NON-NLS-1$
+                || "подсистемы".equals(normalizedMarker); //$NON-NLS-1$
     }
 
     private boolean markerMatchesChild(String marker, EReference reference, MdObject child) {
