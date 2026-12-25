@@ -841,10 +841,44 @@ public class EdtRuntimeService {
     public java.util.Map<String,Object> synchronizationState(String projectName) throws Exception {
         IProject project=gateway.resolveProject(projectName);if(project==null || !project.exists()){throw new IllegalArgumentException("EDT project not found: "+projectName);}
         InfobaseReference base=resolveDefaultInfobase(projectName);Object manager=gateway.getInfobaseSynchronizationManager();
-        Method equality=manager.getClass().getMethod("getEqualityState",IProject.class,InfobaseReference.class);equality.setAccessible(true);Object state=equality.invoke(manager,project,base);
-        Method connected=manager.getClass().getMethod("isConnected",IProject.class,InfobaseReference.class);connected.setAccessible(true);Object connection=connected.invoke(manager,project,base);
+        Object state=invokeManagerMethod(manager,manager.getClass().getMethod("getEqualityState",IProject.class,InfobaseReference.class),project,base);
+        boolean connection=resolveConnectionState(manager,project,base);
         String name=state instanceof Enum<?> value?value.name():String.valueOf(state);
-        return java.util.Map.of("project",projectName,"name",java.util.Objects.toString(base.getName(),""),"uuid",java.util.Objects.toString(base.getUuid(),""),"connected",Boolean.TRUE.equals(connection),"equality",name,"configuration_synchronized","EQUAL".equals(name),"checked_at",java.time.Instant.now().toString(),"application_migrations_verified",false);
+        return java.util.Map.of("project",projectName,"name",java.util.Objects.toString(base.getName(),""),"uuid",java.util.Objects.toString(base.getUuid(),""),"connected",connection,"equality",name,"configuration_synchronized","EQUAL".equals(name),"checked_at",java.time.Instant.now().toString(),"application_migrations_verified",false);
+    }
+
+    private static boolean resolveConnectionState(Object manager,IProject project,InfobaseReference base) throws Exception {
+        Method connected=findCompatibleMethod(manager.getClass(),new String[]{"isConnected"},IProject.class,InfobaseReference.class);
+        if(connected!=null){
+            return Boolean.TRUE.equals(invokeManagerMethod(manager,connected,project,base));
+        }
+        if(manager instanceof com._1c.g5.v8.dt.platform.services.core.infobases.sync.IInfobaseSynchronizationManager syncManager){
+            var syncState=syncManager.getSynchronizationState(project,base);
+            return syncState!=null && syncState!=com._1c.g5.v8.dt.platform.services.core.infobases.sync.InfobaseSynchronizationState.NOT_CONNECTED;
+        }
+        Method syncStateMethod=findCompatibleMethod(manager.getClass(),new String[]{"getSynchronizationState"},IProject.class,InfobaseReference.class);
+        if(syncStateMethod!=null){
+            Object syncState=invokeManagerMethod(manager,syncStateMethod,project,base);
+            if(syncState==null)return false;
+            String stateName=syncState instanceof Enum<?> value?value.name():String.valueOf(syncState);
+            return !"NOT_CONNECTED".equals(stateName);
+        }
+        throw new NoSuchMethodException(manager.getClass().getName()+".isConnected(IProject, InfobaseReference)");
+    }
+
+    private static Object invokeManagerMethod(Object manager,Method method,IProject project,InfobaseReference base) throws Exception {
+        method.setAccessible(true);
+        try {
+            return method.invoke(manager,project,base);
+        } catch (InvocationTargetException e) {
+            if (e.getCause() instanceof Exception cause) {
+                throw cause;
+            }
+            if (e.getCause() instanceof Error error) {
+                throw error;
+            }
+            throw new IllegalStateException("EDT synchronization manager call failed: " + e.getMessage(), e); //$NON-NLS-1$
+        }
     }
 
     public void applyAccessSettings(RuntimeExecutionCommandBuilder builder, AccessSettings settings) {

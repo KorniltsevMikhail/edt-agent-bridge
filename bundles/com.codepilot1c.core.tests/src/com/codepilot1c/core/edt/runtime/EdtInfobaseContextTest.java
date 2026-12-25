@@ -63,4 +63,64 @@ public class EdtInfobaseContextTest {
         failure.set(new IllegalStateException("Access denied"));assertThrows(IllegalStateException.class,()->EdtRuntimeService.ensureDevelopmentConnection(manager,null,base,new org.eclipse.core.runtime.NullProgressMonitor()));
     }
 
+    @Test public void synchronizationStateFallsBackToSynchronizationStateWhenIsConnectedIsAbsent() throws Exception {
+        var type=com._1c.g5.v8.dt.platform.services.core.infobases.sync.IInfobaseSynchronizationManager.class;
+        UUID baseId=UUID.randomUUID();
+        IProject project=(IProject)Proxy.newProxyInstance(IProject.class.getClassLoader(),new Class<?>[]{IProject.class},(p,m,a)->m.getName().equals("exists")?true:m.getName().equals("getName")?"Fixture":null);
+        InfobaseReference reference=(InfobaseReference)Proxy.newProxyInstance(InfobaseReference.class.getClassLoader(),new Class<?>[]{InfobaseReference.class},(p,m,a)->m.getName().equals("getName")?"FixtureBase":m.getName().equals("getUuid")?baseId:null);
+        var syncState=new AtomicReference<>(com._1c.g5.v8.dt.platform.services.core.infobases.sync.InfobaseSynchronizationState.NOT_CONNECTED);
+        var equalityState=new AtomicReference<>(com._1c.g5.v8.dt.platform.services.core.infobases.sync.InfobaseEqualityState.NOT_EQUAL);
+        var syncManager=(com._1c.g5.v8.dt.platform.services.core.infobases.sync.IInfobaseSynchronizationManager)Proxy.newProxyInstance(type.getClassLoader(),new Class<?>[]{type},(p,m,a)->{
+            if(m.getName().equals("getEqualityState"))return equalityState.get();
+            if(m.getName().equals("getSynchronizationState"))return syncState.get();
+            return null;
+        });
+        EdtRuntimeGateway gateway=new EdtRuntimeGateway(){
+            @Override public IProject resolveProject(String name){return project;}
+            @Override public Object getInfobaseSynchronizationManager(){return syncManager;}
+        };
+        EdtRuntimeService runtime=new EdtRuntimeService(gateway){
+            @Override public InfobaseReference resolveDefaultInfobase(String name){return reference;}
+        };
+        var disconnected=runtime.synchronizationState("Fixture");
+        assertEquals(false,disconnected.get("connected"));
+        assertEquals("NOT_EQUAL",disconnected.get("equality"));
+        assertEquals(false,disconnected.get("configuration_synchronized"));
+        assertEquals(baseId.toString(),disconnected.get("uuid"));
+
+        syncState.set(com._1c.g5.v8.dt.platform.services.core.infobases.sync.InfobaseSynchronizationState.UNSYNCHRONIZED);
+        var unsynced=runtime.synchronizationState("Fixture");
+        assertEquals(true,unsynced.get("connected"));
+        assertEquals("NOT_EQUAL",unsynced.get("equality"));
+        assertEquals(false,unsynced.get("configuration_synchronized"));
+
+        syncState.set(com._1c.g5.v8.dt.platform.services.core.infobases.sync.InfobaseSynchronizationState.SYNCHRONIZED);
+        equalityState.set(com._1c.g5.v8.dt.platform.services.core.infobases.sync.InfobaseEqualityState.EQUAL);
+        var synced=runtime.synchronizationState("Fixture");
+        assertEquals(true,synced.get("connected"));
+        assertEquals("EQUAL",synced.get("equality"));
+        assertEquals(true,synced.get("configuration_synchronized"));
+    }
+
+    @Test public void synchronizationStateUsesIsConnectedWhenAvailable() throws Exception {
+        UUID baseId=UUID.randomUUID();
+        IProject project=(IProject)Proxy.newProxyInstance(IProject.class.getClassLoader(),new Class<?>[]{IProject.class},(p,m,a)->m.getName().equals("exists")?true:m.getName().equals("getName")?"Fixture":null);
+        InfobaseReference reference=(InfobaseReference)Proxy.newProxyInstance(InfobaseReference.class.getClassLoader(),new Class<?>[]{InfobaseReference.class},(p,m,a)->m.getName().equals("getName")?"FixtureBase":m.getName().equals("getUuid")?baseId:null);
+        AtomicBoolean connected=new AtomicBoolean(true);
+        Object managerWithIsConnected=new Object(){
+            @SuppressWarnings("unused") public Object getEqualityState(IProject p,InfobaseReference b){return com._1c.g5.v8.dt.platform.services.core.infobases.sync.InfobaseEqualityState.EQUAL;}
+            @SuppressWarnings("unused") public boolean isConnected(IProject p,InfobaseReference b){return connected.get();}
+        };
+        EdtRuntimeGateway gateway=new EdtRuntimeGateway(){
+            @Override public IProject resolveProject(String name){return project;}
+            @Override public Object getInfobaseSynchronizationManager(){return managerWithIsConnected;}
+        };
+        EdtRuntimeService runtime=new EdtRuntimeService(gateway){
+            @Override public InfobaseReference resolveDefaultInfobase(String name){return reference;}
+        };
+        assertEquals(true,runtime.synchronizationState("Fixture").get("connected"));
+        connected.set(false);
+        assertEquals(false,runtime.synchronizationState("Fixture").get("connected"));
+    }
+
 }
