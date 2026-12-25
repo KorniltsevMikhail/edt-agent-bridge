@@ -3,376 +3,384 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>CodePilot1C — AI-плагин для 1C:EDT</title>
-  <meta name="description" content="Open-source AI-плагин для 1C:EDT: чат, агентный режим, BSL AST, метаданные и формы, MCP, диагностика.">
-  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>></text></svg>">
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;700&family=PT+Sans:wght@400;700&display=swap" rel="stylesheet">
+  <title>EDT Agent Bridge — Update Site для 1C:EDT 2025.1.5</title>
+  <meta name="description" content="Eclipse p2 Update Site и форк EDT Agent Bridge для 1C:EDT 2025.1.5: MCP-инструменты, DynamicListExtInfo, ConditionalAppearance.dcssca, FormAttributeAdditionalColumns, корневая Configuration и вложенные подсистемы.">
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><rect width='100' height='100' rx='20' fill='%23161b22'/><text x='50%25' y='67%25' text-anchor='middle' font-family='monospace' font-weight='700' font-size='54' fill='%2358a6ff'>1C</text></svg>">
   <style>
     :root {
-      --bg: #0d1117;
-      --bg-alt: #161b22;
-      --border: #30363d;
-      --text: #c9d1d9;
-      --text-dim: #8b949e;
-      --text-faint: #6e7681;
-      --link: #58a6ff;
+      --bg: #0b0f17;
+      --surface: #121826;
+      --surface-2: #182032;
+      --border: #263248;
+      --text: #e6edf3;
+      --muted: #9aa7b8;
+      --faint: #6f7d90;
+      --accent: #58a6ff;
+      --accent-soft: rgba(88, 166, 255, 0.14);
       --green: #3fb950;
-      --purple: #bc8cff;
-      --orange: #f0883e;
-      --mono: 'JetBrains Mono', 'Consolas', monospace;
-      --sans: 'PT Sans', sans-serif;
+      --green-soft: rgba(63, 185, 80, 0.14);
+      --amber: #f0b429;
+      --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
+      --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, Arial, sans-serif;
     }
-    * { margin: 0; padding: 0; box-sizing: border-box; }
-    html { scrollbar-width: thin; scrollbar-color: var(--border) var(--bg); }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
     body {
       font-family: var(--sans);
-      background: var(--bg);
+      background:
+        radial-gradient(900px 420px at 15% -10%, rgba(88, 166, 255, 0.16), transparent 60%),
+        radial-gradient(700px 380px at 90% 0%, rgba(63, 185, 80, 0.10), transparent 55%),
+        var(--bg);
       color: var(--text);
-      line-height: 1.7;
+      line-height: 1.65;
       font-size: 15px;
     }
-    a { color: var(--link); text-decoration: none; }
+    a { color: var(--accent); text-decoration: none; }
     a:hover { text-decoration: underline; }
-    .wrap { max-width: 820px; margin: 0 auto; padding: 0 24px; }
+    .wrap { max-width: 960px; margin: 0 auto; padding: 0 24px 64px; }
 
-    header { padding: 80px 0 0; }
-    header h1 {
-      font-family: var(--mono);
-      font-size: 24px;
-      font-weight: 700;
-      letter-spacing: -0.5px;
-      margin-bottom: 12px;
-    }
-    header p {
-      color: var(--text-dim);
-      font-size: 16px;
-      margin-bottom: 20px;
-      max-width: 580px;
-    }
-    .badges { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 32px; }
-    .badge {
-      display: inline-block;
-      font-family: var(--mono);
-      font-size: 11px;
-      padding: 3px 10px;
-      border-radius: 4px;
-      border: 1px solid var(--border);
-      color: var(--text-dim);
-      background: var(--bg-alt);
-    }
-
-    .section { padding: 40px 0; border-top: 1px solid var(--border); }
-    .section h2 {
-      font-family: var(--mono);
-      font-size: 16px;
-      font-weight: 700;
-      margin-bottom: 16px;
-    }
-    .section h3 {
-      font-family: var(--mono);
-      font-size: 14px;
-      font-weight: 500;
-      margin: 20px 0 8px;
-    }
-
-    .install-box {
-      background: var(--bg-alt);
-      border: 1px solid var(--border);
-      border-radius: 6px;
-      padding: 16px 20px;
-      margin: 16px 0;
-    }
-    .install-box .label {
+    header { padding: 56px 0 32px; }
+    .eyebrow {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
       font-family: var(--mono);
       font-size: 12px;
-      color: var(--text-faint);
-      margin-bottom: 8px;
+      color: var(--green);
+      background: var(--green-soft);
+      border: 1px solid rgba(63, 185, 80, 0.35);
+      padding: 4px 12px;
+      border-radius: 999px;
+      margin-bottom: 18px;
     }
-    .install-box code {
+    h1 {
+      font-size: clamp(28px, 4vw, 40px);
+      font-weight: 800;
+      letter-spacing: -0.02em;
+      line-height: 1.15;
+      margin-bottom: 14px;
+    }
+    .subtitle {
+      color: var(--muted);
+      font-size: 17px;
+      max-width: 720px;
+      margin-bottom: 24px;
+    }
+    .badges { display: flex; flex-wrap: wrap; gap: 8px; }
+    .badge {
       font-family: var(--mono);
-      font-size: 13px;
-      color: var(--text-dim);
-      display: block;
+      font-size: 12px;
+      color: var(--muted);
+      background: var(--surface);
+      border: 1px solid var(--border);
+      padding: 4px 10px;
+      border-radius: 6px;
+    }
+
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 24px;
+      margin-top: 24px;
+    }
+    .card h2 {
+      font-size: 20px;
+      font-weight: 700;
+      margin-bottom: 14px;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+    .card p { color: var(--muted); margin-bottom: 12px; }
+    .card p:last-child { margin-bottom: 0; }
+
+    .url-box {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      background: var(--bg);
+      border: 1px solid var(--accent);
+      border-radius: 8px;
+      padding: 12px 16px;
+      margin: 14px 0 18px;
+      flex-wrap: wrap;
+    }
+    .url-box code {
+      font-family: var(--mono);
+      font-size: 14px;
+      color: var(--text);
       word-break: break-all;
     }
-    .install-steps { margin: 16px 0; padding-left: 20px; color: var(--text-dim); }
-    .install-steps li { margin-bottom: 6px; }
-    .install-steps code {
+    .copy-btn {
+      font-family: var(--mono);
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--text);
+      background: var(--accent-soft);
+      border: 1px solid rgba(88, 166, 255, 0.45);
+      border-radius: 6px;
+      padding: 6px 12px;
+      cursor: pointer;
+      transition: background 0.15s ease;
+    }
+    .copy-btn:hover { background: rgba(88, 166, 255, 0.28); }
+
+    ol.steps { padding-left: 20px; color: var(--muted); }
+    ol.steps li { margin-bottom: 8px; }
+    code.inline {
       font-family: var(--mono);
       font-size: 13px;
-      background: var(--bg-alt);
+      color: var(--text);
+      background: var(--surface-2);
+      border: 1px solid var(--border);
       padding: 1px 6px;
-      border-radius: 3px;
-      border: 1px solid var(--border);
+      border-radius: 4px;
+    }
+    .note {
+      margin-top: 16px;
+      padding: 12px 14px;
+      border-left: 3px solid var(--amber);
+      background: rgba(240, 180, 41, 0.08);
+      border-radius: 0 8px 8px 0;
+      font-size: 14px;
+      color: var(--muted);
     }
 
-    .code-window {
-      background: var(--bg-alt);
-      border: 1px solid var(--border);
-      border-radius: 6px;
-      overflow: hidden;
-      margin: 24px 0;
+    table.diff {
+      width: 100%;
+      border-collapse: collapse;
+      margin-top: 12px;
+      font-size: 14px;
     }
-    .code-titlebar {
-      padding: 8px 14px;
-      background: #1c2128;
+    table.diff th, table.diff td {
+      text-align: left;
+      padding: 11px 12px;
       border-bottom: 1px solid var(--border);
+      vertical-align: top;
+    }
+    table.diff th {
       font-family: var(--mono);
       font-size: 12px;
-      color: var(--text-faint);
-    }
-    .code-body { display: grid; grid-template-columns: 1fr 1fr; }
-    @media (max-width: 700px) { .code-body { grid-template-columns: 1fr; } }
-    .code-left { padding: 16px; border-right: 1px solid var(--border); overflow-x: auto; }
-    @media (max-width: 700px) { .code-left { border-right: none; border-bottom: 1px solid var(--border); } }
-    .code-right { padding: 16px; }
-    .code-label {
-      font-family: var(--mono);
-      font-size: 11px;
-      color: var(--text-faint);
       text-transform: uppercase;
-      letter-spacing: 0.5px;
-      margin-bottom: 12px;
+      letter-spacing: 0.04em;
+      color: var(--faint);
+      background: var(--surface-2);
     }
-    pre {
-      font-family: var(--mono);
-      font-size: 12px;
-      line-height: 1.6;
-      color: var(--text-dim);
-      white-space: pre;
-    }
-    pre .kw { color: var(--purple); }
-    pre .fn { color: var(--link); }
-    pre .op { color: var(--text-dim); }
-
-    .chat-line { margin-bottom: 12px; }
-    .chat-who {
-      font-family: var(--mono);
-      font-size: 11px;
-      color: var(--text-faint);
-      margin-bottom: 2px;
-    }
-    .chat-who.user { color: var(--link); }
-    .chat-who.ai { color: var(--green); }
-    .chat-text { font-size: 13px; color: var(--text-dim); line-height: 1.6; }
-    .chat-text code {
-      font-family: var(--mono);
-      font-size: 12px;
-      background: var(--bg);
-      padding: 1px 5px;
-      border-radius: 3px;
+    table.diff td:first-child { font-weight: 600; color: var(--text); width: 24%; }
+    table.diff td:nth-child(2) { color: var(--faint); width: 32%; }
+    table.diff td:nth-child(3) { color: var(--text); width: 44%; }
+    @media (max-width: 720px) {
+      table.diff, table.diff thead, table.diff tbody, table.diff th, table.diff td, table.diff tr { display: block; width: 100%; }
+      table.diff thead { display: none; }
+      table.diff tr { padding: 10px 0; border-bottom: 1px solid var(--border); }
+      table.diff td { border: none; padding: 4px 0; width: 100% !important; }
     }
 
-    .feature-list { margin: 0; padding: 0; list-style: none; }
-    .feature-list li {
-      padding: 12px 0;
-      border-bottom: 1px solid var(--border);
+    .grid {
       display: grid;
-      grid-template-columns: 140px 1fr;
+      grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+      gap: 14px;
+      margin-top: 14px;
+    }
+    .tile {
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 16px;
+    }
+    .tile h3 {
+      font-family: var(--mono);
+      font-size: 13px;
+      color: var(--accent);
+      margin-bottom: 6px;
+    }
+    .tile p { font-size: 14px; color: var(--muted); margin: 0; }
+
+    pre.cmd {
+      font-family: var(--mono);
+      font-size: 13px;
+      background: var(--bg);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 14px 16px;
+      overflow-x: auto;
+      color: var(--text);
+      margin-top: 12px;
+    }
+
+    .links { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 14px; }
+    .btn-link {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      font-family: var(--mono);
+      font-size: 13px;
+      padding: 9px 14px;
+      border-radius: 8px;
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      color: var(--text);
+    }
+    .btn-link:hover { border-color: var(--accent); text-decoration: none; }
+
+    footer {
+      margin-top: 40px;
+      padding-top: 20px;
+      border-top: 1px solid var(--border);
+      font-size: 13px;
+      color: var(--faint);
+      display: flex;
+      justify-content: space-between;
+      flex-wrap: wrap;
       gap: 12px;
     }
-    .feature-list li:last-child { border-bottom: none; }
-    .feature-name { font-family: var(--mono); font-size: 13px; font-weight: 500; }
-    .feature-desc { font-size: 14px; color: var(--text-dim); }
-    @media (max-width: 500px) { .feature-list li { grid-template-columns: 1fr; gap: 4px; } }
-
-    .tools-table { width: 100%; border-collapse: collapse; font-size: 13px; margin: 12px 0; }
-    .tools-table th {
-      text-align: left;
-      font-family: var(--mono);
-      font-size: 12px;
-      font-weight: 500;
-      color: var(--text-faint);
-      padding: 8px 12px;
-      border-bottom: 1px solid var(--border);
-    }
-    .tools-table td {
-      padding: 6px 12px;
-      border-bottom: 1px solid var(--border);
-      color: var(--text-dim);
-    }
-    .tools-table td:first-child { font-family: var(--mono); font-size: 12px; color: var(--text); }
-
-    .compat-grid {
-      display: grid;
-      grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
-      gap: 8px;
-      margin: 12px 0;
-    }
-    .compat-item {
-      font-size: 14px;
-      color: var(--text-dim);
-      padding: 10px 14px;
-      background: var(--bg-alt);
-      border: 1px solid var(--border);
-      border-radius: 6px;
-    }
-    .compat-item strong { color: var(--text); font-weight: 500; display: block; font-size: 13px; margin-bottom: 2px; }
-    .compat-item span { font-size: 12px; color: var(--text-faint); }
-
-    .links-list { list-style: none; padding: 0; }
-    .links-list li { padding: 6px 0; }
-    .links-list .desc { color: var(--text-faint); font-size: 13px; margin-left: 4px; }
-
-    footer { padding: 32px 0; border-top: 1px solid var(--border); margin-top: 20px; }
-    footer p { font-size: 13px; color: var(--text-faint); }
-    footer a { color: var(--text-dim); }
   </style>
 </head>
 <body>
 <div class="wrap">
-
   <header>
-    <h1>CodePilot1C</h1>
-    <p>AI-плагин для 1C:EDT. Чат и агентный режим, BSL AST, работа с метаданными и формами, диагностика и MCP. Подключите свою модель.</p>
+    <div class="eyebrow">● Eclipse p2 Update Site · v1.4.0.20261225edt2025</div>
+    <h1>EDT Agent Bridge <span style="color: var(--accent);">for 1C:EDT 2025.1.5</span></h1>
+    <p class="subtitle">
+      MCP-плагин для подключения внешних ИИ-агентов к живому проекту 1C:EDT 2025.1.5.
+      Форк <a href="https://github.com/Nspection/edt-agent-bridge" target="_blank" rel="noopener">Nspection/edt-agent-bridge</a>
+      с адаптацией под EDT 2025.1, автономной сборкой и нативными инструментами для форм, динамических списков, условного оформления и вложенных подсистем.
+    </p>
     <div class="badges">
-      <span class="badge">AGPL-3.0</span>
-      <span class="badge">1C:EDT</span>
-      <span class="badge">Java 17+</span>
-      <span class="badge">v0.1.x</span>
+      <span class="badge">1C:EDT 2025.1.5</span>
+      <span class="badge">JDK 17</span>
+      <span class="badge">MCP Server (loopback + bearer)</span>
+      <span class="badge">GNU AGPL-3.0</span>
     </div>
   </header>
 
-  <div class="section" id="install">
-    <h2>Установка</h2>
-    <div class="install-box">
-      <div class="label">Update Site</div>
-      <code>https://ondysss.github.io/codepilot1c-edt/</code>
+  <section class="card" id="install">
+    <h2>⚡ Установка в 1C:EDT 2025.1.5</h2>
+    <p>Добавьте этот адрес прямо в менеджер установки ПО 1C:EDT — страница одновременно работает как Eclipse p2 Update Site:</p>
+    <div class="url-box">
+      <code id="site-url">https://korniltsevmikhail.github.io/edt-agent-bridge/</code>
+      <button class="copy-btn" type="button" onclick="copyUrl()">Скопировать URL</button>
     </div>
-    <ol class="install-steps">
-      <li>Откройте <code>Справка → Установить новое ПО...</code> (<code>Help → Install New Software...</code>)</li>
-      <li>Нажмите <code>Добавить...</code> (<code>Add...</code>) и добавьте URL update site</li>
-      <li>В <code>Work with</code> выберите <code>codepilot - https://ondysss.github.io/codepilot1c-edt/</code></li>
-      <li>Выберите «1C Copilot», нажмите <code>Next</code>, примите лицензию и <code>Finish</code></li>
-      <li>Подтвердите окна <code>Trust Authorities</code> и <code>Trust Artifacts</code> через <code>Trust Selected</code></li>
-      <li>Перезапустите EDT</li>
+    <ol class="steps">
+      <li>Откройте в 1C:EDT: <code class="inline">Справка → Установить новое ПО…</code> (<code class="inline">Help → Install New Software…</code>).</li>
+      <li>Нажмите <code class="inline">Добавить…</code> (<code class="inline">Add…</code>), введите имя <code class="inline">EDT Agent Bridge (2025.1)</code> и вставьте URL выше.</li>
+      <li>Отметьте категорию <strong>EDT Agent Bridge (EDT 2025.1)</strong> и нажмите <code class="inline">Далее</code>.</li>
+      <li>Примите лицензию AGPL-3.0, подтвердите установку (<code class="inline">Trust Selected</code>) и перезапустите EDT.</li>
+      <li>После перезапуска откройте <code class="inline">Параметры → EDT Agent Bridge</code> и скопируйте MCP-конфиг с bearer-токеном в своего ИИ-агента.</li>
     </ol>
-    <h3>Настройка модели</h3>
-    <p style="color: var(--text-dim);">
-      Откройте настройки 1C Copilot и добавьте провайдер.<br>
-      Для локальной работы: <a href="https://ollama.com" target="_blank" rel="noopener">Ollama</a> с endpoint <code>http://localhost:11434/v1</code> и моделью <code>qwen2.5-coder:7b</code>.<br>
-      Для API: OpenAI, Anthropic или любой OpenAI-совместимый сервис.
-    </p>
-  </div>
-
-  <div class="section">
-    <h2>Пример</h2>
-    <div class="code-window">
-      <div class="code-titlebar">СписаниеТоваров.bsl</div>
-      <div class="code-body">
-        <div class="code-left">
-          <div class="code-label">Код модуля</div>
-<pre><span class="kw">Процедура</span> <span class="fn">ОбработкаПроведения</span>(Отказ, РежимПроведения)
-
-    Движения.ТоварыНаСкладах.Записывать <span class="op">=</span> <span class="kw">Истина</span>;
-
-    <span class="kw">Для Каждого</span> СтрокаТовары <span class="kw">Из</span> Товары <span class="kw">Цикл</span>
-        Движение <span class="op">=</span> Движения.ТоварыНаСкладах.<span class="fn">Добавить</span>();
-        Движение.ВидДвижения <span class="op">=</span>
-            ВидДвиженияНакопления.Расход;
-        Движение.Период       <span class="op">=</span> Дата;
-        Движение.Номенклатура <span class="op">=</span> СтрокаТовары.Номенклатура;
-        Движение.Склад        <span class="op">=</span> Склад;
-        Движение.Количество   <span class="op">=</span> СтрокаТовары.Количество;
-    <span class="kw">КонецЦикла</span>;
-
-<span class="kw">КонецПроцедуры</span></pre>
-        </div>
-        <div class="code-right">
-          <div class="code-label">CodePilot1C</div>
-          <div class="chat-line">
-            <div class="chat-who user">> вы</div>
-            <div class="chat-text">Объясни этот модуль. Есть ли проблемы?</div>
-          </div>
-          <div class="chat-line">
-            <div class="chat-who ai">> codepilot</div>
-            <div class="chat-text">
-              Обработка проведения документа «Списание товаров».
-              Формирует движения по регистру <code>ТоварыНаСкладах</code> с видом «Расход».<br><br>
-              Проблемы:<br>
-              — Нет контроля остатков (возможны отрицательные)<br>
-              — Нет блокировки данных при проведении<br>
-              — Поле <code>Сумма</code> не заполняется
-            </div>
-          </div>
-          <div class="chat-line">
-            <div class="chat-who user">> вы</div>
-            <div class="chat-text">Добавь контроль остатков и блокировку</div>
-          </div>
-        </div>
-      </div>
+    <div class="note">
+      <strong>Совместимость:</strong> идентификаторы <code class="inline">com.codepilot1c.*</code> сохранены. Не устанавливайте этот плагин одновременно с CodePilot1C или сборкой для EDT 2026.1.
     </div>
-  </div>
+  </section>
 
-  <div class="section" id="features">
-    <h2>Возможности</h2>
-    <ul class="feature-list">
-      <li><span class="feature-name">Чат</span><span class="feature-desc">Объяснение, ревью, рефакторинг и ответы по коду. Streaming-ответы.</span></li>
-      <li><span class="feature-name">Агентный режим</span><span class="feature-desc">Автономное выполнение задач: агент читает проект, вызывает инструменты, вносит правки и проверяет результат.</span></li>
-      <li><span class="feature-name">Профили доступа</span><span class="feature-desc">build / plan / explore: контроль прав и наборов инструментов для разных сценариев.</span></li>
-      <li><span class="feature-name">Файлы проекта</span><span class="feature-desc">read / write / edit / grep / glob — прямой доступ к файлам и их содержимому.</span></li>
-      <li><span class="feature-name">BSL AST</span><span class="feature-desc">Поиск символов, типов, членов области видимости, списка методов и тела процедуры/функции.</span></li>
-      <li><span class="feature-name">Метаданные</span><span class="feature-desc">Просмотр, создание, изменение и удаление объектов конфигурации с валидацией.</span></li>
-      <li><span class="feature-name">Управляемые формы</span><span class="feature-desc">Инспекция layout, массовые рецепты, точечные мутации элементов и реквизитов.</span></li>
-      <li><span class="feature-name">СКД</span><span class="feature-desc">Создание схемы, наборы данных, параметры и вычисляемые поля.</span></li>
-      <li><span class="feature-name">Расширения</span><span class="feature-desc">Создание расширений, принятие объектов, управление состояниями свойств.</span></li>
-      <li><span class="feature-name">Внешние объекты</span><span class="feature-desc">Создание внешних отчётов/обработок и доступ к их деталям.</span></li>
-      <li><span class="feature-name">Диагностика</span><span class="feature-desc">get_diagnostics, smoke-прогоны, трассировка экспорта.</span></li>
-      <li><span class="feature-name">MCP</span><span class="feature-desc">Клиент и host: подключение внешних инструментов и публикация своих.</span></li>
-      <li><span class="feature-name">Команды</span><span class="feature-desc">Explain, Fix, Generate, Optimize, Find Similar — из контекстного меню редактора.</span></li>
-      <li><span class="feature-name">Провайдеры</span><span class="feature-desc">Ollama, OpenAI, Anthropic, любой OpenAI-compatible API. Данные остаются у вас.</span></li>
-    </ul>
-  </div>
-
-  <div class="section">
-    <h2>Инструменты агента</h2>
-    <table class="tools-table">
-      <thead><tr><th>Инструмент</th><th>Описание</th></tr></thead>
+  <section class="card" id="diff">
+    <h2>🔍 Чем форк отличается от оригинала</h2>
+    <p>Оригинальный <a href="https://github.com/Nspection/edt-agent-bridge" target="_blank" rel="noopener">Nspection/edt-agent-bridge</a> развивается под 1C:EDT 2026.1. Этот форк (ветка <code class="inline">edt-2025.1</code>) адаптирован под 1C:EDT 2025.1.5 и содержит ряд функциональных доработок:</p>
+    <table class="diff">
+      <thead>
+        <tr>
+          <th>Компонент</th>
+          <th>Оригинал (main)</th>
+          <th>Форк (edt-2025.1)</th>
+        </tr>
+      </thead>
       <tbody>
-        <tr><td>read_file / write_file / edit_file</td><td>Чтение, создание и редактирование файлов проекта</td></tr>
-        <tr><td>list_files / grep / glob</td><td>Поиск файлов и текста по проекту</td></tr>
-        <tr><td>edt_content_assist / edt_find_references</td><td>AST-инструменты: подсказки и ссылки</td></tr>
-        <tr><td>bsl_symbol_at_position / bsl_type_at_position</td><td>Символы и типы BSL по позиции</td></tr>
-        <tr><td>bsl_scope_members / bsl_list_methods / bsl_get_method_body</td><td>Область видимости и точечная работа с процедурами</td></tr>
-        <tr><td>scan_metadata_index / edt_metadata_details / edt_field_type_candidates</td><td>Инспекция метаданных и типов</td></tr>
-        <tr><td>create_metadata / update_metadata / add_metadata_child / delete_metadata</td><td>Создание и изменение объектов конфигурации</td></tr>
-        <tr><td>create_form / inspect_form_layout / apply_form_recipe / mutate_form_model</td><td>Работа с управляемыми формами</td></tr>
-        <tr><td>dcs_manage (get_summary / list_nodes / create_schema / upsert_dataset / upsert_param / upsert_field)</td><td>Инспекция и мутации схемы СКД через composite tool</td></tr>
-        <tr><td>extension_manage (list_projects / list_objects / create / adopt / set_state)</td><td>Расширения: поиск, создание, принятие объектов и изменение состояния</td></tr>
-        <tr><td>external_manage (list_projects / list_objects / details / create_report / create_processing)</td><td>Внешние отчёты/обработки: поиск, детали и создание</td></tr>
-        <tr><td>get_diagnostics / edt_diagnostics (metadata_smoke / trace_export / analyze_error / update_infobase / launch_app) / edt_extension_smoke / edt_external_smoke</td><td>Диагностика, smoke-прогоны и runtime workflow</td></tr>
-        <tr><td>mcp_&lt;server&gt;_&lt;tool&gt;</td><td>Динамические инструменты от подключённых MCP-серверов</td></tr>
+        <tr>
+          <td>Версия 1C:EDT</td>
+          <td>1C:EDT 2026.1</td>
+          <td><strong>1C:EDT 2025.1.5</strong> (сняты OSGi-зависимости 2026.1, адаптированы API сравнения/макетов/ИБ)</td>
+        </tr>
+        <tr>
+          <td>Сборка p2</td>
+          <td>Maven / Tycho + Python-пайплайн</td>
+          <td><strong>Автономный Java-сборщик</strong> <code class="inline">tools/BuildBridge2025.java</code> — компиляция и p2-упаковка одной командой без Maven и Python</td>
+        </tr>
+        <tr>
+          <td>Динамические списки</td>
+          <td>Нет нативного патчинга <code class="inline">DynamicListExtInfo</code></td>
+          <td><strong>Нативный <code class="inline">FormDynamicListHelper</code></strong>: произвольный запрос, основная таблица, поля и настройки списка через BM/EMF</td>
+        </tr>
+        <tr>
+          <td>Условное оформление формы</td>
+          <td>Нет инструментов для <code class="inline">.dcssca</code></td>
+          <td>Новые MCP-инструменты <code class="inline">inspect_form_conditional_appearance</code> и <code class="inline">mutate_form_conditional_appearance</code></td>
+        </tr>
+        <tr>
+          <td>Колонки реквизитов формы</td>
+          <td>Базовые колонки без дополнительных</td>
+          <td>Инициализация <code class="inline">FormAttributeColumn</code> через EDT-фабрику, патчинг <code class="inline">view</code>/<code class="inline">edit</code> и полная поддержка <code class="inline">FormAttributeAdditionalColumns</code> (inspect, recipe, <code class="inline">remove_column</code>)</td>
+        </tr>
+        <tr>
+          <td>Корневая <code class="inline">Configuration</code></td>
+          <td>Нельзя обновить через <code class="inline">update_metadata</code></td>
+          <td>Поддержка <code class="inline">target_fqn: "Configuration"</code> (версия, комментарий, синоним, поставщик) + защита от удаления/переименования</td>
+        </tr>
+        <tr>
+          <td>Вложенные подсистемы</td>
+          <td>Возвращает <code class="inline">METADATA_NOT_FOUND</code></td>
+          <td>Полная поддержка <code class="inline">Subsystem.Parent.Subsystem.Child</code> (и русских маркеров <code class="inline">Подсистема</code>) в <code class="inline">update_metadata</code> (<code class="inline">target_fqn</code> и <code class="inline">children_ops</code>), инспекторе и расширениях с корректным <code class="inline">forceExport</code></td>
+        </tr>
+        <tr>
+          <td>Состав инструментов</td>
+          <td>Полный стек с Vanessa / TestClient / merge</td>
+          <td>Сфокусированный и стабильный набор для разработки в EDT 2025.1.5 (BSL, метаданные, формы, СКД, права, диагностика, отладка, редакторы)</td>
+        </tr>
       </tbody>
     </table>
-  </div>
+  </section>
 
-  <div class="section">
-    <h2>Совместимость</h2>
-      <div class="compat-grid">
-      <div class="compat-item"><strong>1C:EDT</strong><span>2024.1+</span></div>
-      <div class="compat-item"><strong>Ollama</strong><span>Локальные модели</span></div>
-      <div class="compat-item"><strong>OpenAI API</strong><span>Любые модели с OpenAI-совместимым интерфейсом</span></div>
-      <div class="compat-item"><strong>Anthropic</strong><span>Claude Sonnet, Opus</span></div>
-      <div class="compat-item"><strong>OpenAI-compatible</strong><span>LM Studio, vLLM, Together</span></div>
-      <div class="compat-item"><strong>ОС</strong><span>Windows, Linux, macOS</span></div>
+  <section class="card" id="highlights">
+    <h2>🛠 Ключевые возможности</h2>
+    <div class="grid">
+      <div class="tile">
+        <h3>BSL AST &amp; Поиск</h3>
+        <p>Символы, типы, определения, ссылки, граф вызовов, структура модулей и локальный BM25-поиск по проекту.</p>
+      </div>
+      <div class="tile">
+        <h3>Метаданные через BM API</h3>
+        <p>Создание, изменение, переименование и удаление объектов, корневая <code class="inline">Configuration</code>, вложенные подсистемы, права ролей и предопределённые данные.</p>
+      </div>
+      <div class="tile">
+        <h3>Управляемые формы</h3>
+        <p>Инспекция и рецепты форм, динамические списки, доп. колонки, <code class="inline">ConditionalAppearance.dcssca</code> и генерация заглушек обработчиков BSL.</p>
+      </div>
+      <div class="tile">
+        <h3>Диагностика и отладка</h3>
+        <p>Живые маркеры ошибок EDT/BSL с привязкой к стандартам v8std, управление отладкой, точками останова и редакторами.</p>
+      </div>
     </div>
-  </div>
+  </section>
 
-  <div class="section" id="links">
-    <h2>Ссылки</h2>
-    <ul class="links-list">
-      <li><a href="https://github.com/ondysss/codepilot1c-edt" target="_blank" rel="noopener">GitHub</a> <span class="desc">— исходный код, issues, releases</span></li>
-      <li><a href="https://t.me/ai_1c_dev" target="_blank" rel="noopener">Telegram</a> <span class="desc">— обсуждение, вопросы, фидбек</span></li>
-      <li><a href="https://github.com/ondysss/codepilot1c-edt/blob/main/LICENSE" target="_blank" rel="noopener">Лицензия</a> <span class="desc">— GNU AGPL v3.0</span></li>
-    </ul>
-  </div>
+  <section class="card" id="build">
+    <h2>🏗 Автономная сборка из исходников</h2>
+    <p>Сборка update-site ZIP выполняется напрямую JDK 17 против установленной 1C:EDT 2025.1.5:</p>
+    <pre class="cmd">java tools/BuildBridge2025.java --edt-home "C:\Program Files\1C\1CE\components\1c-edt-2025.1.5+34-x86_64" --qualifier 20261225edt2025</pre>
+    <div class="links">
+      <a class="btn-link" href="https://github.com/KorniltsevMikhail/edt-agent-bridge/tree/edt-2025.1" target="_blank" rel="noopener">Исходный код (edt-2025.1)</a>
+      <a class="btn-link" href="https://github.com/KorniltsevMikhail/edt-agent-bridge/releases" target="_blank" rel="noopener">GitHub Releases</a>
+      <a class="btn-link" href="https://github.com/Nspection/edt-agent-bridge" target="_blank" rel="noopener">Оригинальный репозиторий (upstream)</a>
+      <a class="btn-link" href="https://github.com/KorniltsevMikhail/edt-agent-bridge/blob/edt-2025.1/LICENSE" target="_blank" rel="noopener">Лицензия AGPL-3.0</a>
+    </div>
+  </section>
 
   <footer>
-    <p>CodePilot1C · <a href="https://github.com/ondysss/codepilot1c-edt/blob/main/LICENSE">AGPL-3.0</a> · 2025–2026</p>
+    <span>EDT Agent Bridge (EDT 2025.1 Edition) · Форк Nspection/edt-agent-bridge (на базе CodePilot1C)</span>
+    <span><a href="https://github.com/KorniltsevMikhail/edt-agent-bridge/blob/edt-2025.1/THIRD_PARTY_NOTICES.md" target="_blank" rel="noopener">THIRD_PARTY_NOTICES</a> · <a href="https://github.com/KorniltsevMikhail/edt-agent-bridge/blob/edt-2025.1/LICENSE" target="_blank" rel="noopener">GNU AGPL-3.0</a></span>
   </footer>
-
 </div>
+
+<script>
+  function copyUrl() {
+    var text = document.getElementById('site-url').textContent.trim();
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(text).then(function() {
+        var btn = document.querySelector('.copy-btn');
+        btn.textContent = 'Скопировано ✓';
+        setTimeout(function() { btn.textContent = 'Скопировать URL'; }, 1800);
+      });
+    }
+  }
+</script>
 </body>
 </html>
