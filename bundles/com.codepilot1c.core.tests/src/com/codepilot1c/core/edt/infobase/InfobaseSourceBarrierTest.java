@@ -161,6 +161,35 @@ public class InfobaseSourceBarrierTest {
         assertTrue(failure.getMessage().contains("unexpected_bm_fqns=[CommonModule.Removed]"));
     }
 
+    @Test public void danglingDeclarationWithoutSourceMdoDoesNotBlockPreflight() {
+        var expected = Set.of("Interface.Бухгалтерский", "Interface.Полный", "Constant.Kept");
+        var actual = Set.of("Constant.Kept");
+        var filtered = InfobaseSourcePreflight.filterDanglingMissing(expected, actual, fqn -> !fqn.startsWith("Interface."));
+        assertEquals(Set.of("Constant.Kept"), filtered);
+        InfobaseSourcePreflight.verifyModel(filtered, actual);
+    }
+
+    @Test public void missingBmObjectWithExistingSourceMdoStillBlocksPreflight() {
+        var expected = Set.of("Interface.Бухгалтерский", "Enum.Added", "Constant.Kept");
+        var actual = Set.of("Constant.Kept");
+        var filtered = InfobaseSourcePreflight.filterDanglingMissing(expected, actual, fqn -> !fqn.startsWith("Interface."));
+        assertEquals(Set.of("Enum.Added", "Constant.Kept"), filtered);
+        var failure = assertThrows(IllegalStateException.class,
+            () -> InfobaseSourcePreflight.verifyModel(filtered, actual));
+        assertTrue(failure.getMessage().contains("missing_bm_fqns=[Enum.Added]"));
+        assertFalse(failure.getMessage().contains("Interface."));
+    }
+
+    @Test public void sourceMdoPathResolvesTopLevelNestedSubsystemsAndInlineLanguages() {
+        assertEquals("src/Interfaces/Бухгалтерский/Бухгалтерский.mdo",
+            InfobaseSourcePreflight.sourceMdoPath("Interface.Бухгалтерский"));
+        assertEquals("src/HTTPServices/ЛичныйКабинет/ЛичныйКабинет.mdo",
+            InfobaseSourcePreflight.sourceMdoPath("HTTPService.ЛичныйКабинет"));
+        assertEquals("src/Subsystems/Parent/Subsystems/Child/Child.mdo",
+            InfobaseSourcePreflight.sourceMdoPath("Subsystem.Parent.Subsystem.Child"));
+        assertNull(InfobaseSourcePreflight.sourceMdoPath("Language.Русский"));
+    }
+
     @Test public void checksPackageManifestAndNestedSubsystemFiles() throws Exception {
         Path root = temp.newFolder().toPath();
         Files.writeString(root.resolve("Configuration.xml"),

@@ -4,6 +4,7 @@ package com.codepilot1c.core.edt.infobase;
 import java.io.InputStream;
 import java.nio.file.*;
 import java.util.*;
+import java.util.function.Predicate;
 import javax.xml.XMLConstants;
 import javax.xml.parsers.DocumentBuilderFactory;
 import org.eclipse.core.resources.IProject;
@@ -58,10 +59,12 @@ final class InfobaseSourcePreflight {
                     if (object instanceof Subsystem subsystem) nestedModel(subsystem, fqn, objects);
                 }
             }
-            verifyModel(expected, objects.keySet());
+            var verifiedExpected = filterDanglingMissing(expected, objects.keySet(),
+                fqn -> sourceMdoExists(project, fqn));
+            verifyModel(verifiedExpected, objects.keySet());
             var outputs = new LinkedHashMap<String,Path>();
             if (full) {
-                for (String fqn : expected) {
+                for (String fqn : verifiedExpected) {
                     checkCanceled(monitor);
                     var object = objects.get(fqn);
                     if (!support.isExportable(object, version)) throw mismatch("object_not_exportable", List.of(fqn));
@@ -142,6 +145,99 @@ final class InfobaseSourcePreflight {
             objects.put(childFqn, child);
             nestedModel(child, childFqn, objects);
         }
+    }
+
+    static Set<String> filterDanglingMissing(Set<String> expected, Set<String> actual, Predicate<String> sourceExists) {
+        List<String> dangling = expected.stream()
+            .filter(fqn -> !actual.contains(fqn) && !sourceExists.test(fqn))
+            .sorted()
+            .toList();
+        if (dangling.isEmpty()) return expected;
+        com.codepilot1c.core.logging.VibeLogger.forClass(InfobaseSourcePreflight.class)
+            .warn("Ignoring dangling Configuration.mdo declarations without source .mdo files: "
+                + dangling.stream().limit(DIAGNOSTIC_LIMIT).toList() + "; count=" + dangling.size());
+        Set<String> filtered = new LinkedHashSet<>(expected);
+        dangling.forEach(filtered::remove);
+        return filtered;
+    }
+
+    static boolean sourceMdoExists(IProject project, String fqn) {
+        String path = sourceMdoPath(fqn);
+        return path == null || project.getFile(path).exists();
+    }
+
+    static String sourceMdoPath(String fqn) {
+        if (fqn == null || fqn.isEmpty()) return null;
+        int dot = fqn.indexOf('.');
+        if (dot <= 0 || dot + 1 >= fqn.length()) return null;
+        MetadataKind kind = KINDS.get(fqn.substring(0, dot));
+        if (kind == null) return null;
+        String rest = fqn.substring(dot + 1);
+        if (kind == MetadataKind.SUBSYSTEM) {
+            String[] parts = rest.split("\\.Subsystem\\.");
+            StringBuilder sb = new StringBuilder("src/Subsystems/").append(parts[0]);
+            for (int i = 1; i < parts.length; i++) {
+                sb.append("/Subsystems/").append(parts[i]);
+            }
+            String leafName = parts[parts.length - 1];
+            return sb.append('/').append(leafName).append(".mdo").toString();
+        }
+        String dir = topLevelDirectory(kind);
+        if (dir == null) return null;
+        return "src/" + dir + "/" + rest + "/" + rest + ".mdo";
+    }
+
+    private static String topLevelDirectory(MetadataKind kind) {
+        return switch (kind) {
+            case CATALOG -> "Catalogs";
+            case DOCUMENT -> "Documents";
+            case INFORMATION_REGISTER -> "InformationRegisters";
+            case ACCUMULATION_REGISTER -> "AccumulationRegisters";
+            case ACCOUNTING_REGISTER -> "AccountingRegisters";
+            case CALCULATION_REGISTER -> "CalculationRegisters";
+            case COMMON_MODULE -> "CommonModules";
+            case COMMON_ATTRIBUTE -> "CommonAttributes";
+            case ENUM -> "Enums";
+            case REPORT -> "Reports";
+            case DATA_PROCESSOR -> "DataProcessors";
+            case CONSTANT -> "Constants";
+            case COMMAND_GROUP -> "CommandGroups";
+            case INTERFACE -> "Interfaces";
+            case LANGUAGE -> null;
+            case STYLE -> "Styles";
+            case STYLE_ITEM -> "StyleItems";
+            case SESSION_PARAMETER -> "SessionParameters";
+            case SETTINGS_STORAGE -> "SettingsStorages";
+            case XDTO_PACKAGE -> "XDTOPackages";
+            case WS_REFERENCE -> "WSReferences";
+            case ROLE -> "Roles";
+            case SUBSYSTEM -> "Subsystems";
+            case EXCHANGE_PLAN -> "ExchangePlans";
+            case CHART_OF_ACCOUNTS -> "ChartsOfAccounts";
+            case CHART_OF_CHARACTERISTIC_TYPES -> "ChartsOfCharacteristicTypes";
+            case CHART_OF_CALCULATION_TYPES -> "ChartsOfCalculationTypes";
+            case BUSINESS_PROCESS -> "BusinessProcesses";
+            case TASK -> "Tasks";
+            case COMMON_FORM -> "CommonForms";
+            case COMMON_COMMAND -> "CommonCommands";
+            case COMMON_TEMPLATE -> "CommonTemplates";
+            case COMMON_PICTURE -> "CommonPictures";
+            case SCHEDULED_JOB -> "ScheduledJobs";
+            case FILTER_CRITERION -> "FilterCriteria";
+            case DEFINED_TYPE -> "DefinedTypes";
+            case SEQUENCE -> "Sequences";
+            case DOCUMENT_JOURNAL -> "DocumentJournals";
+            case DOCUMENT_NUMERATOR -> "DocumentNumerators";
+            case EVENT_SUBSCRIPTION -> "EventSubscriptions";
+            case FUNCTIONAL_OPTION -> "FunctionalOptions";
+            case FUNCTIONAL_OPTIONS_PARAMETER -> "FunctionalOptionsParameters";
+            case WEB_SERVICE -> "WebServices";
+            case HTTP_SERVICE -> "HTTPServices";
+            case EXTERNAL_DATA_SOURCE -> "ExternalDataSources";
+            case INTEGRATION_SERVICE -> "IntegrationServices";
+            case BOT -> "Bots";
+            case WEB_SOCKET_CLIENT -> "WebSocketClients";
+        };
     }
 
     static void verifyModel(Set<String> expected, Set<String> actual) {
