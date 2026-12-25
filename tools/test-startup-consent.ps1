@@ -5,7 +5,9 @@ $ErrorActionPreference='Stop'
 $source=[IO.File]::ReadAllText((Join-Path $Repository 'bundles/com.codepilot1c.core/resources/bootstrap-consent.ps1'))
 $start=$source.IndexOf(' Add-Type @"');$end=$source.IndexOf(' [void][StartupInput]::SetProcessDPIAware()')
 if($start -lt 0 -or $end -le $start){throw 'Bundled helper compilation boundaries missing'}
-Invoke-Expression $source.Substring($start,$end-$start)
+$match=[regex]::Match($source.Substring($start,$end-$start),'(?s)Add-Type\s+@"\r?\n(.*?)\r?\n"@')
+if(-not $match.Success){throw 'Bundled helper C# here-string missing'}
+Add-Type -TypeDefinition $match.Groups[1].Value
 $count=0
 if(-not [StartupInput]::SafeInputState(0,[IntPtr]::Zero,$false)){throw 'Idle input was rejected'};$count++
 if(-not [StartupInput]::SafeInputState(1,[IntPtr]::Zero,$false)){throw 'Caret blinking was treated as capture'};$count++
