@@ -189,6 +189,7 @@ com.codepilot1c.core.edt.metadata.BasicFeaturePropertyAliasesTest
 com.codepilot1c.core.edt.metadata.BmSynonymLocaleResolverTest
 com.codepilot1c.core.edt.metadata.ChildrenOpsValidatorTest
 com.codepilot1c.core.edt.metadata.CommandGroupResolverTest
+com.codepilot1c.core.edt.metadata.CompositeTypeUpdateMetadataTest
 com.codepilot1c.core.edt.metadata.EdtMetadataFollowupContractTest
 com.codepilot1c.core.edt.metadata.EdtMetadataServiceEventCatalogWiringTest
 com.codepilot1c.core.edt.metadata.EdtMetadataServiceTypeDescriptionTest

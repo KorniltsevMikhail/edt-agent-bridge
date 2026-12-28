@@ -62,7 +62,18 @@ public class MetadataRequestValidationService {
             "boolean", "булево", "bool", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             "valuestorage", "хранилищезначения", //$NON-NLS-1$ //$NON-NLS-2$
             "uniqueidentifier", "уникальныйидентификатор", "uuid", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-            "binarydata", "двоичныеданные" //$NON-NLS-1$ //$NON-NLS-2$
+            "binarydata", "двоичныеданные", //$NON-NLS-1$ //$NON-NLS-2$
+            "anyref", "любаяссылка", //$NON-NLS-1$ //$NON-NLS-2$
+            "catalogref", "справочникссылка", //$NON-NLS-1$ //$NON-NLS-2$
+            "documentref", "документссылка", //$NON-NLS-1$ //$NON-NLS-2$
+            "enumref", "перечислениессылка", //$NON-NLS-1$ //$NON-NLS-2$
+            "exchangeplanref", "планобменассылка", //$NON-NLS-1$ //$NON-NLS-2$
+            "chartofcharacteristictypesref", "планвидовхарактеристикссылка", //$NON-NLS-1$ //$NON-NLS-2$
+            "chartofaccountsref", "плансчетовссылка", //$NON-NLS-1$ //$NON-NLS-2$
+            "chartofcalculationtypesref", "планвидоврасчетассылка", //$NON-NLS-1$ //$NON-NLS-2$
+            "businessprocessref", "бизнеспроцессссылка", //$NON-NLS-1$ //$NON-NLS-2$
+            "taskref", "задачассылка", //$NON-NLS-1$ //$NON-NLS-2$
+            "typedescription", "описаниетипов" //$NON-NLS-1$ //$NON-NLS-2$
     );
 
     private final EdtMetadataGateway gateway;
@@ -804,14 +815,38 @@ public class MetadataRequestValidationService {
 
     private void validateUpdateTypeDescriptionValues(Map<String, Object> changes) {
         Object rawSet = changes.get("set"); //$NON-NLS-1$
-        if (!(rawSet instanceof Map<?, ?> setMap)) {
-            return;
+        if (rawSet instanceof Map<?, ?> setMap) {
+            Map<String, Object> set = asMap(setMap);
+            validateTypeDescriptionValue(getMapValueIgnoreCase(set, "type"), "changes.set.type"); //$NON-NLS-1$ //$NON-NLS-2$
+            validateTypeDescriptionValue(getMapValueIgnoreCase(set, "commandParameterType"), //$NON-NLS-1$
+                    "changes.set.commandParameterType"); //$NON-NLS-1$
+            validateTypeDescriptionValue(getMapValueIgnoreCase(set, "source"), "changes.set.source"); //$NON-NLS-1$ //$NON-NLS-2$
+            validateTypeDescriptionValue(getMapValueIgnoreCase(set, "type.types"), "changes.set.type.types"); //$NON-NLS-1$ //$NON-NLS-2$
+            for (Map.Entry<String, Object> entry : set.entrySet()) {
+                String key = entry.getKey();
+                if (key != null && key.regionMatches(true, 0, "type.types[", 0, "type.types[".length()) //$NON-NLS-1$ //$NON-NLS-2$
+                        && key.endsWith("]")) { //$NON-NLS-1$
+                    validateTypeDescriptionValue(entry.getValue(), "changes.set." + key); //$NON-NLS-1$
+                }
+            }
         }
-        Map<String, Object> set = asMap(setMap);
-        validateTypeDescriptionValue(getMapValueIgnoreCase(set, "type"), "changes.set.type"); //$NON-NLS-1$ //$NON-NLS-2$
-        validateTypeDescriptionValue(getMapValueIgnoreCase(set, "commandParameterType"), //$NON-NLS-1$
-                "changes.set.commandParameterType"); //$NON-NLS-1$
-        validateTypeDescriptionValue(getMapValueIgnoreCase(set, "source"), "changes.set.source"); //$NON-NLS-1$ //$NON-NLS-2$
+        List<Map<String, Object>> childOps = asListOfMaps(changes.get("children_ops")); //$NON-NLS-1$
+        for (Map<String, Object> op : childOps) {
+            Object childSetObj = getMapValueIgnoreCase(op, "set"); //$NON-NLS-1$
+            if (childSetObj instanceof Map<?, ?> childSetMap) {
+                validateUpdateTypeDescriptionValues(Map.of("set", childSetMap)); //$NON-NLS-1$
+            }
+            validateTypeDescriptionValue(getMapValueIgnoreCase(op, "type"), "children_ops.type"); //$NON-NLS-1$ //$NON-NLS-2$
+            Object childPropsObj = getMapValueIgnoreCase(op, "properties"); //$NON-NLS-1$
+            if (childPropsObj instanceof Map<?, ?> childPropsMap) {
+                validateTypeDescriptionValue(
+                        getMapValueIgnoreCase(asMap(childPropsMap), "type"), "children_ops.properties.type"); //$NON-NLS-1$ //$NON-NLS-2$
+            }
+            Object nestedChangesObj = op.get("changes"); //$NON-NLS-1$
+            if (nestedChangesObj instanceof Map<?, ?> nestedChangesMap) {
+                validateUpdateTypeDescriptionValues(asMap(nestedChangesMap));
+            }
+        }
     }
 
     private String normalizeStandardCommandGroup(String rawValue) {
@@ -827,6 +862,9 @@ public class MetadataRequestValidationService {
                 throw invalidType(fieldName, typeValue, "must contain at least one type"); //$NON-NLS-1$
             }
             for (Object item : list) {
+                if (item == null) {
+                    throw invalidType(fieldName, typeValue, "list elements must be non-null"); //$NON-NLS-1$
+                }
                 validateTypeDescriptionValue(item, fieldName);
             }
             return;
@@ -849,6 +887,20 @@ public class MetadataRequestValidationService {
         String raw = String.valueOf(typeValue).trim();
         if (raw.isBlank()) {
             throw invalidType(fieldName, typeValue, "must be non-empty"); //$NON-NLS-1$
+        }
+        if (raw.indexOf('|') >= 0) {
+            String[] parts = raw.split("\\|", -1); //$NON-NLS-1$
+            for (String part : parts) {
+                String trimmed = part.trim();
+                if (trimmed.isBlank()) {
+                    throw invalidType(fieldName, typeValue, "contains an empty composite type component"); //$NON-NLS-1$
+                }
+                if (!isValidTypeLookupToken(trimmed)) {
+                    throw invalidType(fieldName, typeValue,
+                            "unknown type; use a scalar platform type or a qualified metadata type such as CatalogRef.Name"); //$NON-NLS-1$
+                }
+            }
+            return;
         }
         if (!isValidTypeLookupToken(raw)) {
             throw invalidType(fieldName, typeValue,

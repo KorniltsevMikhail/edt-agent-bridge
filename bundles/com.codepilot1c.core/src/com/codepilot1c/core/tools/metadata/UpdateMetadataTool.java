@@ -40,7 +40,7 @@ public class UpdateMetadataTool extends AbstractTool {
                 },
                 "changes": {
                   "type": "object",
-                  "description": "Property changes for an existing object: {set:{...}, unset:[...], children_ops:[...]}. children_ops only supports rename/delete/set on EXISTING children (op: rename|delete|set). To CREATE a new child use add_metadata_child; to mutate form layout use mutate_form_model. For EventSubscription.source use set.source as a TypeDescription string or {types:[...]}."
+                  "description": "Property changes for an existing object: {set:{...}, unset:[...], children_ops:[...]}. children_ops only supports rename/delete/set on EXISTING children (op: rename|delete|set). To CREATE a new child use add_metadata_child; to mutate form layout use mutate_form_model. For composite TypeDescription fields (Attribute/Dimension/Resource/Constant type, DefinedType.type, EventSubscription.source, CommonCommand.commandParameterType) pass a TypeDescription string, pipe-separated string, list of types, or {types:[...], stringQualifiers?, numberQualifiers?, dateQualifiers?}."
                 },
                 "validation_token": {
                   "type": "string",
