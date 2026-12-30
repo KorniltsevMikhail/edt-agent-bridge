@@ -16,6 +16,7 @@ import org.eclipse.emf.common.util.EMap;
 import org.eclipse.emf.ecore.EObject;
 import org.eclipse.emf.ecore.EReference;
 import org.eclipse.emf.ecore.EStructuralFeature;
+import org.eclipse.emf.ecore.util.EcoreUtil;
 
 import com._1c.g5.v8.bm.core.IBmObject;
 import com._1c.g5.v8.bm.core.IBmPlatformTransaction;
@@ -24,9 +25,13 @@ import com._1c.g5.v8.dt.core.platform.IV8Project;
 import com._1c.g5.v8.dt.core.platform.IV8ProjectManager;
 import com._1c.g5.v8.dt.metadata.mdclass.CompatibilityMode;
 import com._1c.g5.v8.dt.metadata.mdclass.Configuration;
+import com._1c.g5.v8.dt.metadata.mdclass.Cube;
+import com._1c.g5.v8.dt.metadata.mdclass.DimensionTable;
+import com._1c.g5.v8.dt.metadata.mdclass.ExternalDataSource;
 import com._1c.g5.v8.dt.metadata.mdclass.MdClassFactory;
 import com._1c.g5.v8.dt.metadata.mdclass.MdObject;
 import com._1c.g5.v8.dt.metadata.mdclass.Subsystem;
+import com._1c.g5.v8.dt.metadata.mdclass.Table;
 import com._1c.g5.v8.dt.metadata.mdclass.extension.type.MdPropertyState;
 import com._1c.g5.v8.dt.platform.version.Version;
 import com.codepilot1c.core.edt.BmObjectHelper;
@@ -618,14 +623,30 @@ public class EdtExtensionService {
         String normalizedMarker = normalize(marker);
         if (parent instanceof Subsystem parentSubsystem
                 && (normalizedMarker.isBlank() || isSubsystemMarker(normalizedMarker))) {
-            List<Subsystem> nested = parentSubsystem.getSubsystems();
-            if (nested != null) {
-                for (Subsystem child : nested) {
-                    if (child != null && !child.eIsProxy()
-                            && childName != null && childName.equalsIgnoreCase(safe(child.getName()))) {
-                        return child;
-                    }
+            MdObject found = findNonContainmentChild(parent, parentSubsystem.getSubsystems(), childName);
+            if (found != null) {
+                return found;
+            }
+        }
+        if (parent instanceof ExternalDataSource parentDataSource) {
+            if (normalizedMarker.isBlank() || isTableMarker(normalizedMarker)) {
+                MdObject found = findNonContainmentChild(parent, parentDataSource.getTables(), childName);
+                if (found != null) {
+                    return found;
                 }
+            }
+            if (normalizedMarker.isBlank() || isCubeMarker(normalizedMarker)) {
+                MdObject found = findNonContainmentChild(parent, parentDataSource.getCubes(), childName);
+                if (found != null) {
+                    return found;
+                }
+            }
+        }
+        if (parent instanceof Cube parentCube
+                && (normalizedMarker.isBlank() || isDimensionTableMarker(normalizedMarker))) {
+            MdObject found = findNonContainmentChild(parent, parentCube.getDimensionTables(), childName);
+            if (found != null) {
+                return found;
             }
         }
         for (EStructuralFeature feature : parent.eClass().getEAllStructuralFeatures()) {
@@ -641,12 +662,38 @@ public class EdtExtensionService {
                 if (!(value instanceof MdObject child)) {
                     continue;
                 }
-                if (!childName.equalsIgnoreCase(safe(child.getName()))) {
+                if (childName == null || !childName.equalsIgnoreCase(safe(child.getName()))) {
                     continue;
                 }
                 if (matchesMarker(normalizedMarker, feature.getName(), child.eClass().getName())) {
                     return child;
                 }
+            }
+        }
+        return null;
+    }
+
+    private MdObject findNonContainmentChild(MdObject parent, List<? extends MdObject> children, String childName) {
+        if (children == null || childName == null) {
+            return null;
+        }
+        for (MdObject child : children) {
+            if (child == null) {
+                continue;
+            }
+            MdObject candidate = child;
+            if (candidate.eIsProxy()) {
+                try {
+                    EObject resolved = EcoreUtil.resolve(candidate, parent);
+                    if (resolved instanceof MdObject md && !md.eIsProxy()) {
+                        candidate = md;
+                    }
+                } catch (RuntimeException ignored) {
+                    // Keep proxy unresolved.
+                }
+            }
+            if (!candidate.eIsProxy() && childName.equalsIgnoreCase(safe(candidate.getName()))) {
+                return candidate;
             }
         }
         return null;
@@ -659,10 +706,44 @@ public class EdtExtensionService {
                 || "подсистемы".equals(normalizedMarker); //$NON-NLS-1$
     }
 
+    private boolean isTableMarker(String normalizedMarker) {
+        return "table".equals(normalizedMarker) //$NON-NLS-1$
+                || "tables".equals(normalizedMarker) //$NON-NLS-1$
+                || "таблица".equals(normalizedMarker) //$NON-NLS-1$
+                || "таблицы".equals(normalizedMarker); //$NON-NLS-1$
+    }
+
+    private boolean isCubeMarker(String normalizedMarker) {
+        return "cube".equals(normalizedMarker) //$NON-NLS-1$
+                || "cubes".equals(normalizedMarker) //$NON-NLS-1$
+                || "куб".equals(normalizedMarker) //$NON-NLS-1$
+                || "кубы".equals(normalizedMarker); //$NON-NLS-1$
+    }
+
+    private boolean isDimensionTableMarker(String normalizedMarker) {
+        return "dimensiontable".equals(normalizedMarker) //$NON-NLS-1$
+                || "dimensiontables".equals(normalizedMarker) //$NON-NLS-1$
+                || "таблицаизмерения".equals(normalizedMarker) //$NON-NLS-1$
+                || "таблицыизмерения".equals(normalizedMarker) //$NON-NLS-1$
+                || "таблицаизмерений".equals(normalizedMarker) //$NON-NLS-1$
+                || "таблицыизмерений".equals(normalizedMarker); //$NON-NLS-1$
+    }
+
+    private String canonicalMarkerAlias(String marker) {
+        return switch (marker) {
+            case "функция", "функции" -> "function"; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            case "поле", "поля", "полетаблицы", "полятаблицы" -> "field"; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$
+            case "измерение", "измерения" -> "dimension"; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            case "ресурс", "ресурсы" -> "resource"; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            default -> marker;
+        };
+    }
+
     private boolean matchesMarker(String marker, String featureName, String className) {
         if (marker == null || marker.isBlank()) {
             return true;
         }
+        String canonical = canonicalMarkerAlias(marker);
         String normalizedFeature = normalize(featureName);
         String normalizedClass = normalize(className);
         String singularFeature = singularize(normalizedFeature);
@@ -670,7 +751,11 @@ public class EdtExtensionService {
         return marker.equals(normalizedFeature)
                 || marker.equals(singularFeature)
                 || marker.equals(normalizedClass)
-                || marker.equals(shortClass);
+                || marker.equals(shortClass)
+                || canonical.equals(normalizedFeature)
+                || canonical.equals(singularFeature)
+                || canonical.equals(normalizedClass)
+                || canonical.equals(shortClass);
     }
 
     private String singularize(String token) {

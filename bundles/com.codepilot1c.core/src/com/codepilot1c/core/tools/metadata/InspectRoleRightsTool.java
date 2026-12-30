@@ -30,7 +30,7 @@ public class InspectRoleRightsTool extends AbstractTool {
               "properties": {
                 "project": {"type": "string", "description": "EDT project. Optional: if omitted, the active editor project (or the single open project) is used."},
                 "role": {"type": "string", "description": "Role name or Role.<Name> FQN, e.g. ПолныеПрава or Role.ПолныеПрава."},
-                "object_filter": {"type": "string", "description": "Optional case-insensitive substring; keeps only objects whose FQN matches, e.g. Catalog or Документ."}
+                "object_filter": {"type": "string", "description": "Optional case-insensitive substring; keeps only objects or nested subobjects whose canonical FQN matches, e.g. Catalog.Номенклатура, Attribute., or StandardAttribute."}
               },
               "required": ["role"]
             }

@@ -100,7 +100,7 @@ public class ApplyFormRecipeTool extends AbstractTool {
                         "description": "Form attribute name, not a visual item id. Required for create/upsert unless id is used."
                       },
                       "type": {
-                        "description": "Data value type for the form attribute, e.g. String(150), Number(15,2), Date, Boolean, CatalogRef.Номенклатура, ValueTable/ТаблицаЗначений, ValueTree/ДеревоЗначений. For ValueTable/ValueTree provide a 'columns' array. Do not guess SpreadsheetDocument/ТабличныйДокумент; inspect candidates or use a type accepted by EDT for this form."
+                        "description": "Data value type for the form attribute, e.g. String(150), Number(15,2), Date, Boolean, CatalogRef.Номенклатура, ValueTable/ТаблицаЗначений, ValueTree/ДеревоЗначений, DynamicList/ДинамическийСписок. For ValueTable/ValueTree provide a 'columns' array; for DynamicList extInfo (DynamicListExtInfo) is auto-initialized. Do not guess SpreadsheetDocument/ТабличныйДокумент; inspect candidates or use a type accepted by EDT for this form."
                       },
                       "columns": {
                         "type": "array",
@@ -146,7 +146,7 @@ public class ApplyFormRecipeTool extends AbstractTool {
                       },
                       "set": {
                         "type": "object",
-                        "description": "Properties for an existing or new form attribute. Use valueType/type for attribute data type, not visual widget type. For DynamicList attributes, extInfo (or direct keys) supports queryText, customQuery, dynamicDataRead, autoFillAvailableFields, autoSaveUserSettings, getInvisibleFieldPresentations, keyField, fields ([{action:'upsert'|'create'|'update'|'remove', dataPath, field, title}]), and parameters ([{action, name, title, useRestriction, expression}])."
+                        "description": "Properties for an existing or new form attribute. Use valueType/type for attribute data type, not visual widget type. For DynamicList attributes, DynamicListExtInfo is initialized automatically and extInfo (or direct keys) supports mainTable (e.g. Catalog.<Name>, Document.<Name>, InformationRegister.<Name>.SliceLast, or null to clear), queryText, customQuery, dynamicDataRead, autoFillAvailableFields, autoSaveUserSettings, getInvisibleFieldPresentations, keyField, fields ([{action:'upsert'|'create'|'update'|'remove', dataPath, field, title}]), and parameters ([{action, name, title, useRestriction, expression}])."
                       }
                     },
                     "additionalProperties": true

@@ -255,6 +255,7 @@ bundles/com.codepilot1c.core/src/com/codepilot1c/core/edt/ql/QlValidationRequest
 bundles/com.codepilot1c.core/src/com/codepilot1c/core/edt/ql/QlValidationResult.java
 bundles/com.codepilot1c.core/src/com/codepilot1c/core/edt/ql/QlValidationService.java
 bundles/com.codepilot1c.core/src/com/codepilot1c/core/edt/rights/EdtRoleRightsService.java
+bundles/com.codepilot1c.core/src/com/codepilot1c/core/edt/rights/RoleRightsTargetResolver.java
 bundles/com.codepilot1c.core/src/com/codepilot1c/core/edt/runtime/EdtInfobaseConnectService.java
 bundles/com.codepilot1c.core/src/com/codepilot1c/core/edt/runtime/EdtLaunchConfigurationService.java
 bundles/com.codepilot1c.core/src/com/codepilot1c/core/edt/runtime/EdtLaunchContextBuilder.java
@@ -804,6 +805,7 @@ bundles/com.codepilot1c.core/src/com/codepilot1c/core/tools/forms/EdtFormPropert
 bundles/com.codepilot1c.core/src/com/codepilot1c/core/tools/bsl/EdtApplyFixTool.java
 bundles/com.codepilot1c.core/src/com/codepilot1c/core/edt/development/EdtQuickFixService.java
 bundles/com.codepilot1c.core/src/com/codepilot1c/core/edt/metadata/FormDynamicListHelper.java
+bundles/com.codepilot1c.core/src/com/codepilot1c/core/edt/metadata/FormAppearancePropertyHelper.java
 bundles/com.codepilot1c.core/src/com/codepilot1c/core/edt/metadata/FormConditionalAppearanceHelper.java
 bundles/com.codepilot1c.core/src/com/codepilot1c/core/tools/forms/InspectFormConditionalAppearanceTool.java
 bundles/com.codepilot1c.core/src/com/codepilot1c/core/tools/forms/MutateFormConditionalAppearanceTool.java

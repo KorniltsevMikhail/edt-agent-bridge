@@ -29,13 +29,13 @@ import com._1c.g5.v8.dt.rights.model.RightsFactory;
 import com._1c.g5.v8.dt.rights.model.RoleDescription;
 import com._1c.g5.v8.dt.rights.model.util.RightName;
 import com._1c.g5.v8.dt.rights.model.util.RightsModelUtil;
-import com.codepilot1c.core.edt.BmObjectHelper;
 import com.codepilot1c.core.edt.metadata.EdtMetadataGateway;
 import com.codepilot1c.core.edt.metadata.EdtMetadataService;
 import com.codepilot1c.core.edt.metadata.MetadataConfigurationCollections;
 import com.codepilot1c.core.edt.metadata.MetadataKind;
 import com.codepilot1c.core.edt.metadata.MetadataOperationCode;
 import com.codepilot1c.core.edt.metadata.MetadataOperationException;
+import com.codepilot1c.core.edt.rights.RoleRightsTargetResolver.ResolvedTarget;
 import com.codepilot1c.core.logging.VibeLogger;
 
 /**
@@ -66,8 +66,12 @@ public class EdtRoleRightsService {
     }
 
     public EdtRoleRightsService(EdtMetadataGateway gateway) {
+        this(gateway, null);
+    }
+
+    EdtRoleRightsService(EdtMetadataGateway gateway, EdtMetadataService metadataService) {
         this.gateway = gateway == null ? new EdtMetadataGateway() : gateway;
-        this.metadataService = new EdtMetadataService(this.gateway);
+        this.metadataService = metadataService == null ? new EdtMetadataService(this.gateway) : metadataService;
     }
 
     // ---------------------------------------------------------------------------------------------
@@ -167,46 +171,62 @@ public class EdtRoleRightsService {
         }
         Role roleObject = findRole(configuration, roleFqn);
         IRightInfosService rightInfos = metadataService.resolveRightInfosService();
+        IBmNamespace namespace = resolveBmNamespaceSafely(project);
         List<String> applied = new ArrayList<>();
 
         metadataService.mutateTopObjectAndExport(projectName, roleFqn, transaction -> {
             Role txRole = transaction.toTransactionObject(roleObject);
+            if (txRole == null) {
+                txRole = roleObject;
+            }
             RoleDescription roleDescription = getOrCreateRoleDescription(transaction, project, txRole);
+            Configuration txConfiguration = transaction.toTransactionObject(configuration);
+            if (txConfiguration == null) {
+                txConfiguration = configuration;
+            }
             for (Map<String, Object> operation : operations) {
-                applyOperation(transaction, projectName, roleFqn, txRole, roleDescription, configuration,
-                        rightInfos, operation, applied);
+                applyOperation(transaction, namespace, projectName, roleFqn, txRole, roleDescription,
+                        txConfiguration, rightInfos, operation, applied);
             }
         });
         LOG.info("mutateRoleRights role=%s applied=%d", roleFqn, Integer.valueOf(applied.size())); //$NON-NLS-1$
         return new MutateResult(projectName, roleFqn, applied.size(), applied);
     }
 
-    private void applyOperation(IBmPlatformTransaction transaction, String projectName, String roleFqn, Role txRole,
-            RoleDescription roleDescription, Configuration configuration, IRightInfosService rightInfos,
-            Map<String, Object> operation, List<String> applied) {
+    private IBmNamespace resolveBmNamespaceSafely(IProject project) {
+        try {
+            return gateway.getBmModelManager().getBmNamespace(project);
+        } catch (RuntimeException e) {
+            return null;
+        }
+    }
+
+    private void applyOperation(IBmPlatformTransaction transaction, IBmNamespace namespace, String projectName,
+            String roleFqn, Role txRole, RoleDescription roleDescription, Configuration txConfiguration,
+            IRightInfosService rightInfos, Map<String, Object> operation, List<String> applied) {
         String type = operation.get("op") == null //$NON-NLS-1$
                 ? "" : String.valueOf(operation.get("op")).trim().toLowerCase(Locale.ROOT); //$NON-NLS-1$ //$NON-NLS-2$
         switch (type) {
             case "set_right" -> { //$NON-NLS-1$
-                MdObject canonical = resolveTopObjectByFqn(configuration, asString(operation.get("object_fqn"))); //$NON-NLS-1$
-                EObject txObject = transaction.toTransactionObject(canonical);
-                setRightOnObject(projectName, roleFqn, roleDescription, txRole, txObject, rightInfos,
+                ResolvedTarget resolved = RoleRightsTargetResolver.resolveTarget(
+                        txConfiguration, transaction, namespace, asString(operation.get("object_fqn"))); //$NON-NLS-1$
+                setRightOnObject(projectName, roleFqn, roleDescription, txRole, resolved.target(),
+                        resolved.canonicalFqn(), rightInfos,
                         asString(operation.get("right")), operation.get("value"), applied); //$NON-NLS-1$ //$NON-NLS-2$
             }
             case "set_config_right" -> { //$NON-NLS-1$
-                Configuration txConfiguration = transaction.toTransactionObject(configuration);
-                setRightOnObject(projectName, roleFqn, roleDescription, txRole, txConfiguration, rightInfos,
+                setRightOnObject(projectName, roleFqn, roleDescription, txRole, txConfiguration,
+                        "Configuration", rightInfos, //$NON-NLS-1$
                         asString(operation.get("right")), operation.get("value"), applied); //$NON-NLS-1$ //$NON-NLS-2$
             }
             case "set_flags" -> applyFlags(roleDescription, operation, applied); //$NON-NLS-1$
             case "clear_object" -> { //$NON-NLS-1$
-                String objectFqn = asString(operation.get("object_fqn")); //$NON-NLS-1$
-                MdObject canonical = resolveTopObjectByFqn(configuration, objectFqn);
-                EObject txObject = transaction.toTransactionObject(canonical);
-                ObjectRights existing = RightsModelUtil.filterObjectRightsByEObjectFastly(txObject, roleDescription);
+                ResolvedTarget resolved = RoleRightsTargetResolver.resolveTarget(
+                        txConfiguration, transaction, namespace, asString(operation.get("object_fqn"))); //$NON-NLS-1$
+                ObjectRights existing = findObjectRights(resolved.target(), roleDescription);
                 if (existing != null) {
                     roleDescription.getRights().remove(existing);
-                    applied.add("clear " + objectFqn); //$NON-NLS-1$
+                    applied.add("clear " + resolved.canonicalFqn()); //$NON-NLS-1$
                 }
             }
             default -> throw new MetadataOperationException(MetadataOperationCode.INVALID_METADATA_NAME,
@@ -215,8 +235,9 @@ public class EdtRoleRightsService {
         }
     }
 
-    private void setRightOnObject(String projectName, String roleFqn, RoleDescription roleDescription, Role txRole, EObject txObject,
-            IRightInfosService rightInfos, String rightName, Object valueRaw, List<String> applied) {
+    private void setRightOnObject(String projectName, String roleFqn, RoleDescription roleDescription, Role txRole,
+            EObject txObject, String targetFqn, IRightInfosService rightInfos, String rightName, Object valueRaw,
+            List<String> applied) {
         if (rightName == null || rightName.isBlank()) {
             throw new MetadataOperationException(MetadataOperationCode.INVALID_METADATA_NAME,
                     "right is required for set_right/set_config_right", false); //$NON-NLS-1$
@@ -228,10 +249,10 @@ public class EdtRoleRightsService {
         if (right == null) {
             throw unsupportedRightException(projectName, roleFqn, txObject, rightName, available);
         }
-        ObjectRights objectRights = RightsModelUtil.getOrCreateObjectRights(txObject, roleDescription);
+        ObjectRights objectRights = getOrCreateObjectRights(txObject, roleDescription);
         RightValue defaultValue = RightsModelUtil.getDefaultRightValue(txObject, txRole);
         RightsModelUtil.changeObjectRight(value, defaultValue, objectRights, right);
-        applied.add("set " + right.getName() + "=" + value.getName()); //$NON-NLS-1$ //$NON-NLS-2$
+        applied.add("set " + targetFqn + " " + right.getName() + "=" + value.getName()); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         Set<RightName> dependencies = value == RightValue.SET
                 ? RightsModelUtil.getCheckDependeces(right)
                 : RightsModelUtil.getUncheckDependeces(right);
@@ -240,10 +261,45 @@ public class EdtRoleRightsService {
                 Right dependency = findRight(available, dependencyName.getName());
                 if (dependency != null) {
                     RightsModelUtil.changeObjectRight(value, defaultValue, objectRights, dependency);
-                    applied.add("  +dep " + dependency.getName() + "=" + value.getName()); //$NON-NLS-1$ //$NON-NLS-2$
+                    applied.add("  +dep " + targetFqn + " " + dependency.getName() + "=" + value.getName()); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
                 }
             }
         }
+        RightsModelUtil.removeEmptyObjectRights(roleDescription, objectRights);
+    }
+
+    private ObjectRights findObjectRights(EObject target, RoleDescription roleDescription) {
+        if (isAttachedBmObject(target)) {
+            ObjectRights existing = RightsModelUtil.filterObjectRightsByEObjectFastly(target, roleDescription);
+            if (existing != null) {
+                return existing;
+            }
+            return RightsModelUtil.filterObjectRightsByEObject(target, roleDescription.getRights());
+        }
+        for (ObjectRights candidate : roleDescription.getRights()) {
+            if (candidate != null && candidate.getObject() == target) {
+                return candidate;
+            }
+        }
+        return null;
+    }
+
+    private ObjectRights getOrCreateObjectRights(EObject target, RoleDescription roleDescription) {
+        if (isAttachedBmObject(target)) {
+            return RightsModelUtil.getOrCreateObjectRights(target, roleDescription);
+        }
+        ObjectRights existing = findObjectRights(target, roleDescription);
+        if (existing != null) {
+            return existing;
+        }
+        ObjectRights created = RightsFactory.eINSTANCE.createObjectRights();
+        created.setObject(target);
+        roleDescription.getRights().add(created);
+        return created;
+    }
+
+    private static boolean isAttachedBmObject(EObject object) {
+        return object instanceof IBmObject bmObject && !bmObject.bmIsTransient();
     }
 
     private void applyFlags(RoleDescription roleDescription, Map<String, Object> operation, List<String> applied) {
@@ -311,38 +367,6 @@ public class EdtRoleRightsService {
         }
         throw new MetadataOperationException(MetadataOperationCode.METADATA_NOT_FOUND,
                 "Role not found: " + roleFqn, false); //$NON-NLS-1$
-    }
-
-    private MdObject resolveTopObjectByFqn(Configuration configuration, String fqn) {
-        if (fqn == null || fqn.isBlank()) {
-            throw new MetadataOperationException(MetadataOperationCode.INVALID_METADATA_NAME,
-                    "object_fqn is required", false); //$NON-NLS-1$
-        }
-        int dot = fqn.indexOf('.');
-        if (dot <= 0 || dot == fqn.length() - 1) {
-            throw new MetadataOperationException(MetadataOperationCode.INVALID_METADATA_NAME,
-                    "object_fqn must be in Kind.Name form: " + fqn, false); //$NON-NLS-1$
-        }
-        String kindToken = fqn.substring(0, dot);
-        String name = fqn.substring(dot + 1);
-        MetadataKind kind = null;
-        for (MetadataKind candidate : MetadataKind.values()) {
-            if (candidate.getFqnPrefix().equalsIgnoreCase(kindToken)) {
-                kind = candidate;
-                break;
-            }
-        }
-        if (kind == null) {
-            throw new MetadataOperationException(MetadataOperationCode.INVALID_METADATA_NAME,
-                    "Unknown metadata kind in FQN: " + kindToken, false); //$NON-NLS-1$
-        }
-        for (MdObject object : MetadataConfigurationCollections.topLevelForKind(configuration, kind)) {
-            if (object != null && name.equals(object.getName())) {
-                return object;
-            }
-        }
-        throw new MetadataOperationException(MetadataOperationCode.METADATA_NOT_FOUND,
-                "Object not found: " + fqn, false); //$NON-NLS-1$
     }
 
     private String unsupportedRightMessage(String projectName, String roleFqn, EObject txObject, EClass eClass,
@@ -447,16 +471,7 @@ public class EdtRoleRightsService {
     // ---------------------------------------------------------------------------------------------
 
     private String resolveObjectFqn(EObject object) {
-        if (object == null) {
-            return "(unknown)"; //$NON-NLS-1$
-        }
-        if (object instanceof IBmObject bmObject) {
-            String fqn = BmObjectHelper.safeTopFqn(bmObject);
-            if (fqn != null && !fqn.isBlank()) {
-                return fqn;
-            }
-        }
-        return object.eClass() != null ? object.eClass().getName() : "(unknown)"; //$NON-NLS-1$
+        return RoleRightsTargetResolver.resolveCanonicalFqn(object);
     }
 
     private String resolveObjectKind(EObject object) {

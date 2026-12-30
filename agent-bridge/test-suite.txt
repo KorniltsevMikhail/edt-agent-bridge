@@ -196,6 +196,8 @@ com.codepilot1c.core.edt.metadata.EdtMetadataServiceTypeDescriptionTest
 com.codepilot1c.core.edt.metadata.EdtMetadataTypeSpecContractTest
 com.codepilot1c.core.edt.metadata.EnsureModuleArtifactCommonCommandTest
 com.codepilot1c.core.edt.metadata.EventHandlerStubIntegrationTest
+com.codepilot1c.core.edt.metadata.ExternalDataSourceSubsystemUpdateMetadataTest
+com.codepilot1c.core.edt.metadata.FormDynamicListAndButtonAppearanceTest
 com.codepilot1c.core.edt.metadata.FormFieldTypeValidatorTest
 com.codepilot1c.core.edt.metadata.FormGroupTypeIntentTest
 com.codepilot1c.core.edt.metadata.FormModelPartialFailureTest

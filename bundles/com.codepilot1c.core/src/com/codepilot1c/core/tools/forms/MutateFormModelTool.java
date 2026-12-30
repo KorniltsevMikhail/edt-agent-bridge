@@ -73,7 +73,7 @@ public class MutateFormModelTool extends AbstractTool {
                       },
                       "set": {
                         "type": "object",
-                        "description": "Properties for the existing form, item, or attribute patch. type here changes visual widget type unless patching form attributes."
+                        "description": "Properties for the existing form, item, or attribute patch. type here changes visual widget type unless patching form attributes. On Button items, set also supports font (e.g. 'Style.NormalTextFont', 'System.DefaultGUIFont', 'auto', {ref, faceName, height, bold, italic, underline, strikeout, scale}, or null to clear) and picture ('CommonPicture.<Name>', 'StdPicture.<Name>', or null to clear)."
                       },
                       "name": {
                         "type": "string",

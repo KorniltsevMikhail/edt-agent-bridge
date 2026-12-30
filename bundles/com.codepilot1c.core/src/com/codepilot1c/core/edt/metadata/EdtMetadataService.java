@@ -17,6 +17,7 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.LinkedHashSet;
 import java.util.IdentityHashMap;
+import java.util.Iterator;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Optional;
@@ -54,7 +55,9 @@ import com._1c.g5.v8.bm.core.IBmTransaction;
 import com._1c.g5.v8.bm.integration.IBmPlatformGlobalEditingContext;
 import com._1c.g5.v8.derived.IDerivedDataManager;
 import com._1c.g5.v8.dt.core.platform.IBmModelManager;
+import com._1c.g5.v8.dt.core.platform.IConfigurationProject;
 import com._1c.g5.v8.dt.core.platform.IConfigurationProvider;
+import com._1c.g5.v8.dt.core.platform.IExtensionProject;
 import com._1c.g5.v8.dt.core.platform.IExternalObjectProject;
 import com._1c.g5.v8.dt.core.platform.IDependentProject;
 import com._1c.g5.v8.dt.core.platform.IDtProject;
@@ -101,6 +104,7 @@ import com._1c.g5.v8.dt.form.model.UsualGroupRepresentation;
 import com._1c.g5.v8.dt.form.model.FormItem;
 import com._1c.g5.v8.dt.form.service.FormIdentifierService;
 import com._1c.g5.v8.dt.form.service.FormUtil;
+import com._1c.g5.v8.dt.form.service.common.IExtInfoManagementService;
 import com._1c.g5.v8.dt.form.model.FormItemContainer;
 import com._1c.g5.v8.dt.form.model.Table;
 import com._1c.g5.v8.dt.form.model.Titled;
@@ -124,13 +128,31 @@ import com._1c.g5.v8.dt.mcore.TypeDescription;
 import com._1c.g5.v8.dt.mcore.TypeItem;
 import com._1c.g5.v8.dt.mcore.util.McoreUtil;
 import com._1c.g5.v8.dt.metadata.common.ApplicationUsePurpose;
+import com._1c.g5.v8.dt.metadata.dbview.AccountingRegisterDbViewDefs;
+import com._1c.g5.v8.dt.metadata.dbview.AccumulationRegisterDbViewDefs;
+import com._1c.g5.v8.dt.metadata.dbview.BasicDbViewDefs;
+import com._1c.g5.v8.dt.metadata.dbview.CalculationRegisterDbViewDefs;
+import com._1c.g5.v8.dt.metadata.dbview.ConstantsDbViewDefs;
+import com._1c.g5.v8.dt.metadata.dbview.DbViewDef;
+import com._1c.g5.v8.dt.metadata.dbview.DbViewPackage;
+import com._1c.g5.v8.dt.metadata.dbview.FilterCriterionDbViewDefs;
+import com._1c.g5.v8.dt.metadata.dbview.InformationRegisterDbViewDefs;
+import com._1c.g5.v8.dt.metadata.dbview.SequenceDbViewDefs;
+import com._1c.g5.v8.dt.platform.version.Version;
+import com.e1c.g5.dt.core.api.scoping.IDtProjectGlobalScopeProvider;
+import com.google.common.base.Predicate;
+import org.eclipse.xtext.resource.IEObjectDescription;
+import org.eclipse.xtext.scoping.IScope;
 import com._1c.g5.v8.dt.metadata.mdclass.BasicFeature;
 import com._1c.g5.v8.dt.metadata.mdclass.BasicForm;
 import com._1c.g5.v8.dt.metadata.mdclass.BasicTemplate;
 import com._1c.g5.v8.dt.metadata.mdclass.CommonPicture;
 import com._1c.g5.v8.dt.metadata.mdclass.Configuration;
+import com._1c.g5.v8.dt.metadata.mdclass.Cube;
 import com._1c.g5.v8.dt.metadata.mdclass.DataProcessor;
+import com._1c.g5.v8.dt.metadata.mdclass.DimensionTable;
 import com._1c.g5.v8.dt.metadata.mdclass.Document;
+import com._1c.g5.v8.dt.metadata.mdclass.ExternalDataSource;
 import com._1c.g5.v8.dt.metadata.mdclass.Subsystem;
 import com._1c.g5.v8.dt.metadata.mdclass.FormType;
 import com._1c.g5.v8.dt.metadata.mdclass.HTTPMethod;
@@ -584,12 +606,23 @@ public class EdtMetadataService {
                             ? FormFactory.eINSTANCE.createPictureDecorationExtInfo()
                             : FormFactory.eINSTANCE.createLabelDecorationExtInfo());
                     drafts.put(spec.name().toLowerCase(java.util.Locale.ROOT), decoration);
+                } else if (java.util.Set.of("addbutton","createbutton").contains(kind)) {
+                    var button = FormFactory.eINSTANCE.createButton();
+                    button.setName(asString(operation.get("name")));
+                    var effectiveSet = stripMapKeysIgnoreCase(
+                            extractOperationSet(operation), "name", "title", "command_name", "command");
+                    if (!effectiveSet.isEmpty()) {
+                        applyFormPropertySet(button, effectiveSet, FormPropertyContext.draft());
+                    }
+                    if (button.getName() != null) {
+                        drafts.put(button.getName().toLowerCase(java.util.Locale.ROOT), button);
+                    }
                 } else if (java.util.Set.of("setitemprops","setitem","updateitem","set").contains(kind)) {
                     String target=asString(getMapValueIgnoreCase(operation,"item_name"));var draft=target==null?null:drafts.get(target.toLowerCase(java.util.Locale.ROOT));
                     if(draft!=null){
                         var patch=extractOperationSet(operation);
                         rejectTableAsSetItemType(operation,patch,draft);
-                        applyFormPropertySet(draft,patch);
+                        applyFormPropertySet(draft,patch,FormPropertyContext.draft());
                         drafts.remove(target.toLowerCase(java.util.Locale.ROOT));
                         if(draft.getName()!=null)drafts.put(draft.getName().toLowerCase(java.util.Locale.ROOT),draft);
                     }
@@ -670,6 +703,7 @@ public class EdtMetadataService {
         if (request.operations().isEmpty()&&attributes.isEmpty()) return java.util.List.of();
         IProject project = requireProject(request.projectName());
         Configuration configuration = gateway.getConfigurationProvider().getConfiguration(project);
+        Version version = gateway.resolvePlatformVersion(project);
         return executeRead(project, tx -> {
             IBmPlatformTransaction platform = asPlatformTransaction(tx);
             Configuration txConfiguration = toTransactionConfigurationOrNull(tx, configuration);
@@ -717,7 +751,8 @@ public class EdtMetadataService {
                             if(FormItemTree.find(model,null,renamed)!=null||propertyCopies.values().stream().anyMatch(copy->renamed.equalsIgnoreCase(copy.getName())))
                                 throw new MetadataOperationException(MetadataOperationCode.INVALID_METADATA_CHANGE,"Form item name already exists: " + renamed,false);
                         }
-                        applyFormPropertySet(item, patch, model);
+                        applyFormPropertySet(item, patch, new FormPropertyContext(
+                                model, txConfiguration, project, platform, version, true));
                         if(item.getName()!=null)propertyCopies.put(item.getName().toLowerCase(java.util.Locale.ROOT),item);
                         checks.add("Existing form item property names and values validated on a detached native model copy.");
                     }
@@ -779,6 +814,7 @@ public class EdtMetadataService {
 
         List<PendingStub> pendingStubs = new ArrayList<>();
         String[] formContentFqn = new String[1];
+        Version version = gateway.resolvePlatformVersion(project);
         List<String> operationSummaries = executeWrite(project, transaction -> {
             Configuration txConfiguration = toTransactionConfigurationOrNull(transaction, configuration);
             MdObject resolved = resolveObjectForTransaction(project, transaction, txConfiguration, request.formFqn());
@@ -792,7 +828,8 @@ public class EdtMetadataService {
             String actualTop = BmObjectHelper.safeTopFqn((IBmObject) formModel);
             if (formContentFqn[0] == null || formContentFqn[0].isBlank() || !formContentFqn[0].equals(actualTop))
                 throw new MetadataOperationException(MetadataOperationCode.EDT_TRANSACTION_FAILED, "Managed form external BM scope does not match its native FQN", false);
-            List<String> applied = applyFormModelOperations(formModel, request.operations(), pendingStubs, txConfiguration);
+            List<String> applied = applyFormModelOperations(
+                    formModel, request.operations(), pendingStubs, txConfiguration, project, transaction, version);
             initializeFormInterface(project, formModel);
             return applied;
         });
@@ -1495,6 +1532,7 @@ public class EdtMetadataService {
         final String applyFormFqn = formFqn;
         final String applyOwnerFqn = ownerFqn;
         final List<PendingStub> pendingStubs = new ArrayList<>();
+        final Version version = gateway.resolvePlatformVersion(project);
         FormRecipeApplyResult applyResult = executeWrite(project, transaction -> {
             Configuration txConfiguration = toTransactionConfigurationOrNull(transaction, configuration);
             MdObject resolved = resolveObjectForTransaction(project, transaction, txConfiguration, applyFormFqn);
@@ -1506,10 +1544,12 @@ public class EdtMetadataService {
             Form formModel = resolveManagedFormModel(basicForm, applyFormFqn);
             applyFormRootPropertiesIfNeeded(basicForm, request);
             FormAttributeRecipeStats stats = hasAttributes
-                    ? applyFormAttributeRecipe(formModel, request.attributes(), transaction, preResolvedTypes, txConfiguration)
+                    ? applyFormAttributeRecipe(
+                            formModel, request.attributes(), transaction, preResolvedTypes, txConfiguration, project, version)
                     : new FormAttributeRecipeStats();
             List<String> summaries = hasLayoutOps
-                    ? applyFormModelOperations(formModel, request.layoutOperations(), pendingStubs, txConfiguration)
+                    ? applyFormModelOperations(
+                            formModel, request.layoutOperations(), pendingStubs, txConfiguration, project, transaction, version)
                     : List.of();
             for (FormAttributeColumn column : stats.columnsToRemove) {
                 if (column.eContainer() instanceof FormAttribute
@@ -2020,12 +2060,14 @@ public class EdtMetadataService {
      */
     private List<String> applyFormModelOperations(
             Form formModel, List<Map<String, Object>> operations, List<PendingStub> pendingStubs,
-            Configuration configuration) {
+            Configuration configuration, IProject project, IBmPlatformTransaction transaction, Version version) {
         var originalItemIds = FormItemTree.snapshot(formModel);
         FormIdentifierService.INSTANCE.clearCaches((IBmObject) formModel);
         List<String> summaries = new ArrayList<>();
         List<String> removedColumnPaths = new ArrayList<>();
         IFormItemManagementService itemManagementService = resolveOptionalFormItemManagementService();
+        FormPropertyContext propertyContext = new FormPropertyContext(
+                formModel, configuration, project, transaction, version, true);
         int operationIndex = 1;
         for (Map<String, Object> operation : operations) {
             String rawOp = asString(operation.get("op")); //$NON-NLS-1$
@@ -2040,7 +2082,7 @@ public class EdtMetadataService {
                                 MetadataOperationCode.INVALID_METADATA_CHANGE,
                                 "set_form_props operation requires non-empty 'set' or 'properties' map", false); //$NON-NLS-1$
                     }
-                    applyFormPropertySet(formModel, set);
+                    applyFormPropertySet(formModel, set, propertyContext);
                     summaries.add("set_form_props[" + operationIndex + "]"); //$NON-NLS-1$ //$NON-NLS-2$
                 }
                 case "addgroup", "creategroup" -> {
@@ -2168,7 +2210,7 @@ public class EdtMetadataService {
                                 "set_item operation requires non-empty 'set' or 'properties' map", false); //$NON-NLS-1$
                     }
                     rejectTableAsSetItemType(operation, set, item);
-                    applyFormPropertySet(item, set, formModel);
+                    applyFormPropertySet(item, set, propertyContext);
                     if (item instanceof FormField) {
                         ensureFormFieldExtInfo((FormField) item);
                     }
@@ -2289,7 +2331,7 @@ public class EdtMetadataService {
                     Map<String, Object> set = extractOperationSet(operation);
                     Map<String, Object> effectiveSet = stripMapKeysIgnoreCase(set, "name", "title", "command_name", "command"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
                     if (!effectiveSet.isEmpty()) {
-                        applyFormPropertySet(button, effectiveSet);
+                        applyFormPropertySet(button, effectiveSet, propertyContext);
                     }
                     applyDefaultVisibility(button, effectiveSet);
                     summaries.add("add_button[" + operationIndex + "]: name=" + button.getName() //$NON-NLS-1$ //$NON-NLS-2$
@@ -3615,11 +3657,32 @@ public class EdtMetadataService {
         return null;
     }
 
+    private record FormPropertyContext(
+            Form form,
+            Configuration configuration,
+            IProject project,
+            IBmPlatformTransaction transaction,
+            Version version,
+            boolean strictResolution) {
+        static FormPropertyContext draft() {
+            return new FormPropertyContext(null, null, null, null, null, false);
+        }
+
+        static FormPropertyContext ofForm(Form form) {
+            return new FormPropertyContext(form, null, null, null, null, false);
+        }
+    }
+
     private void applyFormPropertySet(EObject target, Map<String, Object> set) {
-        applyFormPropertySet(target, set, null);
+        applyFormPropertySet(target, set, FormPropertyContext.draft());
     }
 
     private void applyFormPropertySet(EObject target, Map<String, Object> set, Form context) {
+        applyFormPropertySet(target, set, FormPropertyContext.ofForm(context));
+    }
+
+    private void applyFormPropertySet(EObject target, Map<String, Object> set, FormPropertyContext context) {
+        FormPropertyContext effectiveContext = context != null ? context : FormPropertyContext.draft();
         for (Map.Entry<String, Object> entry : set.entrySet()) {
             String key = entry.getKey();
             if (key == null || key.isBlank()) {
@@ -3632,21 +3695,39 @@ public class EdtMetadataService {
                 if (extension == null) throw new MetadataOperationException(MetadataOperationCode.INVALID_METADATA_CHANGE,"Form item has no supported extInfo",false);
                 if ("extinfo".equals(normalized)) {
                     if (!(value instanceof Map<?,?>)) throw new MetadataOperationException(MetadataOperationCode.INVALID_PROPERTY_VALUE,"extInfo requires a property map",false);
-                    applyFormPropertySet(extension, asMap(value), context);
+                    applyFormPropertySet(extension, asMap(value), effectiveContext);
                 } else {
                     String property=key.substring(8);
                     if (property.isBlank() || property.contains(".")) throw new MetadataOperationException(MetadataOperationCode.INVALID_METADATA_CHANGE,"Only direct extInfo properties are supported",false);
-                    applyFormPropertySet(extension, java.util.Collections.singletonMap(property, value), context);
+                    applyFormPropertySet(extension, java.util.Collections.singletonMap(property, value), effectiveContext);
                 }
                 continue;
             }
             if ("commandsource".equals(normalized) && target instanceof PopupGroupExtInfo popup) {
                 if (!(value instanceof String reference) || !reference.startsWith("Item.")
-                        || !(FormItemTree.find(context, null, reference.substring(5)) instanceof Table table)) {
+                        || !(FormItemTree.find(effectiveContext.form(), null, reference.substring(5)) instanceof Table table)) {
                     throw new MetadataOperationException(MetadataOperationCode.INVALID_PROPERTY_VALUE,
                             "commandSource requires Item.<existing table name> in this form", false);
                 }
                 popup.setCommandSource(table);
+                continue;
+            }
+            if ("font".equals(normalized) && target instanceof Button button) { //$NON-NLS-1$
+                button.setFont(FormAppearancePropertyHelper.parseFont(
+                        value,
+                        effectiveContext.configuration(),
+                        effectiveContext.version(),
+                        effectiveContext.strictResolution()));
+                continue;
+            }
+            if ("picture".equals(normalized) && target instanceof Button button) { //$NON-NLS-1$
+                Configuration cfg = effectiveContext.configuration();
+                button.setPicture(FormAppearancePropertyHelper.parsePicture(
+                        value,
+                        cfg,
+                        cfg != null ? fqn -> resolveCommonPictureByFqn(cfg, fqn) : null,
+                        effectiveContext.version(),
+                        effectiveContext.strictResolution()));
                 continue;
             }
             if ("title".equals(normalized) && target instanceof Titled titled) { //$NON-NLS-1$
@@ -3664,7 +3745,7 @@ public class EdtMetadataService {
                 continue;
             }
             if ("attributes".equals(normalized) && target instanceof Form formModel) { //$NON-NLS-1$
-                applyFormAttributesPatch(formModel, value);
+                applyFormAttributesPatch(formModel, value, effectiveContext);
                 continue;
             }
             if ("uservisible".equals(normalized) && target instanceof Visible visible) { //$NON-NLS-1$
@@ -3791,7 +3872,7 @@ public class EdtMetadataService {
         }
     }
 
-    private void applyFormAttributesPatch(Form formModel, Object value) {
+    private void applyFormAttributesPatch(Form formModel, Object value, FormPropertyContext context) {
         List<Map<String, Object>> patches = normalizeAttributePatches(value);
         if (patches.isEmpty()) {
             throw new MetadataOperationException(
@@ -3800,7 +3881,7 @@ public class EdtMetadataService {
         }
         for (Map<String, Object> patch : patches) {
             FormAttribute attribute = resolveRequiredFormAttribute(formModel, patch);
-            applyFormAttributePatch(attribute, patch);
+            applyFormAttributePatch(attribute, patch, context);
         }
     }
 
@@ -3883,6 +3964,14 @@ public class EdtMetadataService {
     }
 
     private void applyFormAttributePatch(FormAttribute attribute, Map<String, Object> patch) {
+        applyFormAttributePatch(attribute, patch, FormPropertyContext.draft());
+    }
+
+    private void applyFormAttributePatch(FormAttribute attribute, Map<String, Object> patch, FormPropertyContext context) {
+        FormPropertyContext effectiveContext = context != null ? context : FormPropertyContext.draft();
+        if (attribute.getExtInfo() == null && isDynamicListTypeDescription(attribute.getValueType())) {
+            syncFormAttributeExtInfo(attribute, attribute.getValueType(), effectiveContext.transaction(), effectiveContext.version());
+        }
         Map<String, Object> set = extractOperationSet(patch);
         if (set.isEmpty()) {
             set = new LinkedHashMap<>(patch);
@@ -3948,14 +4037,15 @@ public class EdtMetadataService {
                 FormDynamicListHelper.applyPatch(
                         dynamicListExtInfo,
                         extInfoSet,
-                        remaining -> applyFormPropertySet(dynamicListExtInfo, remaining));
+                        tableFqn -> resolveDynamicListMainTable(tableFqn, effectiveContext),
+                        remaining -> applyFormPropertySet(dynamicListExtInfo, remaining, effectiveContext));
             } else {
-                applyFormPropertySet(attribute.getExtInfo(), extInfoSet);
+                applyFormPropertySet(attribute.getExtInfo(), extInfoSet, effectiveContext);
             }
         }
 
         if (!set.isEmpty()) {
-            applyFormPropertySet(attribute, set);
+            applyFormPropertySet(attribute, set, effectiveContext);
         }
     }
 
@@ -4016,12 +4106,16 @@ public class EdtMetadataService {
             List<Map<String, Object>> attributes,
             IBmPlatformTransaction transaction,
             Map<String, TypeItem> preResolvedTypes,
-            Configuration txConfiguration
+            Configuration txConfiguration,
+            IProject project,
+            Version version
     ) {
         FormAttributeRecipeStats stats = new FormAttributeRecipeStats();
         if (formModel == null || attributes == null || attributes.isEmpty()) {
             return stats;
         }
+        FormPropertyContext propertyContext = new FormPropertyContext(
+                formModel, txConfiguration, project, transaction, version, true);
 
         Map<Integer, FormAttribute> byId = new HashMap<>();
         Map<String, FormAttribute> byName = new HashMap<>();
@@ -4106,9 +4200,9 @@ public class EdtMetadataService {
                 formModel.getAttributes().add(created);
                 FormAttributePatch patch = normalizeFormAttributePatch(descriptor);
                 if (patch.typeValue != null) {
-                    applyFormAttributeType(created, patch.typeValue, transaction, preResolvedTypes, txConfiguration);
+                    applyFormAttributeType(created, patch.typeValue, transaction, preResolvedTypes, txConfiguration, version);
                 }
-                applyFormAttributePatch(created, patch.patch);
+                applyFormAttributePatch(created, patch.patch, propertyContext);
                 applyFormAttributeColumns(formModel, created, patch.columns, transaction, preResolvedTypes, txConfiguration, stats);
                 applyFormAttributeAdditionalColumns(formModel, created, patch.additionalColumns, transaction, preResolvedTypes, txConfiguration, stats);
                 stats.created++;
@@ -4126,9 +4220,9 @@ public class EdtMetadataService {
             }
             FormAttributePatch patch = normalizeFormAttributePatch(descriptor);
             if (patch.typeValue != null) {
-                applyFormAttributeType(existing, patch.typeValue, transaction, preResolvedTypes, txConfiguration);
+                applyFormAttributeType(existing, patch.typeValue, transaction, preResolvedTypes, txConfiguration, version);
             }
-            applyFormAttributePatch(existing, patch.patch);
+            applyFormAttributePatch(existing, patch.patch, propertyContext);
             applyFormAttributeColumns(formModel, existing, patch.columns, transaction, preResolvedTypes, txConfiguration, stats);
             applyFormAttributeAdditionalColumns(formModel, existing, patch.additionalColumns, transaction, preResolvedTypes, txConfiguration, stats);
             stats.updated++;
@@ -4229,6 +4323,17 @@ public class EdtMetadataService {
             Map<String, TypeItem> preResolvedTypes,
             Configuration txConfiguration
     ) {
+        applyFormAttributeType(attribute, typeValue, transaction, preResolvedTypes, txConfiguration, null);
+    }
+
+    private void applyFormAttributeType(
+            AbstractFormAttribute attribute,
+            Object typeValue,
+            IBmPlatformTransaction transaction,
+            Map<String, TypeItem> preResolvedTypes,
+            Configuration txConfiguration,
+            Version version
+    ) {
         if (attribute == null || typeValue == null) {
             return;
         }
@@ -4243,6 +4348,401 @@ public class EdtMetadataService {
                     transaction, preResolvedTypes, txConfiguration);
         }
         setTypeDescriptionOnEObject(attribute, typeDesc);
+        if (attribute instanceof FormAttribute formAttribute) {
+            syncFormAttributeExtInfo(formAttribute, typeDesc, transaction, version);
+        }
+    }
+
+    private void syncFormAttributeExtInfo(
+            FormAttribute formAttribute,
+            TypeDescription typeDesc,
+            IBmPlatformTransaction transaction,
+            Version version) {
+        if (formAttribute == null || typeDesc == null) {
+            return;
+        }
+        Version effectiveVersion = version != null ? version : Version.LATEST;
+        IExtInfoManagementService extInfoService = resolveOptionalExtInfoManagementService();
+        IBmTransaction bmTx = resolveNamespaceBmTransaction(transaction, formAttribute);
+        boolean attachedToBm = bmTx != null && formAttribute.bmGetEngine() != null;
+        if (extInfoService != null && attachedToBm) {
+            extInfoService.setExtInfo(bmTx, formAttribute, typeDesc, effectiveVersion);
+        }
+        if (isDynamicListTypeDescription(typeDesc)) {
+            if (!(formAttribute.getExtInfo() instanceof DynamicListExtInfo)) {
+                DynamicListExtInfo createdExtInfo = createDynamicListExtInfo(formAttribute);
+                formAttribute.setExtInfo(createdExtInfo);
+            }
+            if (extInfoService != null && attachedToBm) {
+                extInfoService.attachExtInfoObjectToTransaction(bmTx, formAttribute, effectiveVersion);
+            }
+        } else if (extInfoService == null && formAttribute.getExtInfo() instanceof DynamicListExtInfo) {
+            formAttribute.setExtInfo(null);
+        }
+    }
+
+    private static IBmTransaction resolveNamespaceBmTransaction(
+            IBmPlatformTransaction transaction, IBmObject object) {
+        if (transaction == null) {
+            return null;
+        }
+        IBmNamespace namespace = object != null ? object.bmGetNamespace() : null;
+        if (namespace != null) {
+            try {
+                IBmTransaction bound = transaction.getNamespaceBoundTransaction(namespace);
+                if (bound != null) {
+                    return bound;
+                }
+            } catch (RuntimeException ignored) {
+                // Fall back to direct transaction cast
+            }
+        }
+        return transaction instanceof IBmTransaction plainTx ? plainTx : null;
+    }
+
+    private DynamicListExtInfo createDynamicListExtInfo(FormAttribute owner) {
+        if (Platform.getBundle(FORM_BUNDLE_ID) != null) {
+            try {
+                return nativeCreation.createForm(FormPackage.Literals.DYNAMIC_LIST_EXT_INFO, owner);
+            } catch (RuntimeException ignored) {
+                // Fall back to EMF factory in detached/unit-test contexts
+            }
+        }
+        DynamicListExtInfo extInfo = FormFactory.eINSTANCE.createDynamicListExtInfo();
+        extInfo.setDynamicDataRead(true);
+        extInfo.setAutoFillAvailableFields(true);
+        extInfo.setAutoSaveUserSettings(true);
+        extInfo.setGetInvisibleFieldPresentations(true);
+        extInfo.setCustomQuery(false);
+        return extInfo;
+    }
+
+    private static boolean isDynamicListTypeDescription(TypeDescription typeDesc) {
+        if (typeDesc == null || typeDesc.getTypes().size() != 1) {
+            return false;
+        }
+        TypeItem singleType = typeDesc.getTypes().get(0);
+        if (singleType == null) {
+            return false;
+        }
+        String category = McoreUtil.getTypeCategory(singleType);
+        if ("DynamicList".equalsIgnoreCase(category)) { //$NON-NLS-1$
+            return true;
+        }
+        String name = singleType.getName();
+        String nameRu = singleType.getNameRu();
+        return (name != null && "DynamicList".equalsIgnoreCase(name.trim())) //$NON-NLS-1$
+                || (nameRu != null && "ДинамическийСписок".equalsIgnoreCase(nameRu.trim())); //$NON-NLS-1$
+    }
+
+    private IExtInfoManagementService resolveOptionalExtInfoManagementService() {
+        try {
+            Object injector = EdtPluginInjectorLocator.formInjector();
+            return EdtPluginInjectorLocator.service(injector, IExtInfoManagementService.class);
+        } catch (RuntimeException ignored) {
+            return null;
+        }
+    }
+
+    private CommonPicture resolveCommonPictureByFqn(Configuration configuration, String fqn) {
+        if (configuration == null || fqn == null || fqn.isBlank()) {
+            return null;
+        }
+        MdObject resolved = resolveByFqn(configuration, fqn);
+        if (resolved instanceof CommonPicture picture && !picture.eIsProxy()) {
+            return picture;
+        }
+        return null;
+    }
+
+    private DbViewDef resolveDynamicListMainTable(String rawTableFqn, FormPropertyContext context) {
+        if (rawTableFqn == null || rawTableFqn.isBlank()) {
+            return null;
+        }
+        String trimmed = rawTableFqn.trim();
+        String normalizedFqn = normalizeRussianDbViewFqn(trimmed);
+
+        if (context != null && context.configuration() != null) {
+            DbViewDef direct = resolveDbViewDefFromConfiguration(context.configuration(), trimmed, normalizedFqn);
+            if (direct != null) {
+                return toTransactionDbViewDef(direct, context);
+            }
+        }
+        if (context != null && context.project() != null) {
+            DbViewDef scoped = resolveDbViewDefFromProjectScope(context.project(), trimmed, normalizedFqn);
+            if (scoped != null) {
+                return toTransactionDbViewDef(scoped, context);
+            }
+        }
+        return null;
+    }
+
+    private DbViewDef resolveDbViewDefFromConfiguration(
+            Configuration configuration, String rawTableFqn, String normalizedFqn) {
+        if (configuration == null) {
+            return null;
+        }
+        if ("Constants".equalsIgnoreCase(normalizedFqn) || "Константы".equalsIgnoreCase(rawTableFqn)) { //$NON-NLS-1$ //$NON-NLS-2$
+            EStructuralFeature feature = resolveStructuralFeatureIgnoreCase(configuration, "dbViewDefs"); //$NON-NLS-1$
+            if (feature != null && configuration.eGet(feature) instanceof ConstantsDbViewDefs defs) {
+                return defs.getAllConstantsSelectView();
+            }
+        }
+        MdObject directTarget = tryResolveByFqn(configuration, normalizedFqn);
+        if (directTarget != null) {
+            DbViewDef found = extractDbViewDef(directTarget, null, rawTableFqn, normalizedFqn);
+            if (found != null) {
+                return found;
+            }
+        }
+        int lastDot = normalizedFqn.lastIndexOf('.');
+        if (lastDot > 0 && lastDot < normalizedFqn.length() - 1) {
+            String ownerFqn = normalizedFqn.substring(0, lastDot);
+            String suffix = normalizedFqn.substring(lastDot + 1);
+            MdObject owner = tryResolveByFqn(configuration, ownerFqn);
+            if (owner != null) {
+                DbViewDef found = extractDbViewDef(owner, suffix, rawTableFqn, normalizedFqn);
+                if (found != null) {
+                    return found;
+                }
+            }
+        }
+        return null;
+    }
+
+    private MdObject tryResolveByFqn(Configuration configuration, String fqn) {
+        if (configuration == null || fqn == null || fqn.isBlank()) {
+            return null;
+        }
+        try {
+            return resolveByFqn(configuration, fqn);
+        } catch (MetadataOperationException ignored) {
+            return null;
+        }
+    }
+
+    private DbViewDef extractDbViewDef(MdObject owner, String suffix, String rawTableFqn, String normalizedFqn) {
+        if (owner == null) {
+            return null;
+        }
+        EStructuralFeature dbViewDefsFeature = resolveStructuralFeatureIgnoreCase(owner, "dbViewDefs"); //$NON-NLS-1$
+        if (dbViewDefsFeature == null) {
+            return null;
+        }
+        Object rawDefs = owner.eGet(dbViewDefsFeature);
+        if (!(rawDefs instanceof EObject defsObj)) {
+            return null;
+        }
+        if (suffix == null || suffix.isBlank()) {
+            if (defsObj instanceof BasicDbViewDefs basic && basic.getMainView() != null && !basic.getMainView().eIsProxy()) {
+                return basic.getMainView();
+            }
+            if (defsObj instanceof FilterCriterionDbViewDefs filterDefs
+                    && filterDefs.getFilterCriterionSelectView() != null
+                    && !filterDefs.getFilterCriterionSelectView().eIsProxy()) {
+                return filterDefs.getFilterCriterionSelectView();
+            }
+        } else {
+            DbViewDef bySuffix = resolveVirtualDbViewBySuffix(defsObj, suffix);
+            if (bySuffix != null && !bySuffix.eIsProxy()) {
+                return bySuffix;
+            }
+        }
+        TreeIterator<EObject> it = defsObj.eAllContents();
+        while (it.hasNext()) {
+            EObject node = it.next();
+            if (node instanceof DbViewDef view && !view.eIsProxy()
+                    && matchesDbViewName(view, rawTableFqn, normalizedFqn)) {
+                return view;
+            }
+        }
+        return null;
+    }
+
+    private static DbViewDef resolveVirtualDbViewBySuffix(EObject defsObj, String suffix) {
+        String norm = suffix.replace("_", "").replace("-", "").trim().toLowerCase(Locale.ROOT); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        if (defsObj instanceof InformationRegisterDbViewDefs ir) {
+            return switch (norm) {
+                case "slicelast", "срезпоследних" -> ir.getSliceSelectViewLast(); //$NON-NLS-1$ //$NON-NLS-2$
+                case "slicefirst", "срезпервых" -> ir.getSliceSelectViewFirst(); //$NON-NLS-1$ //$NON-NLS-2$
+                default -> null;
+            };
+        }
+        if (defsObj instanceof AccumulationRegisterDbViewDefs ar) {
+            return switch (norm) {
+                case "balance", "остатки" -> ar.getBalanceSelectView(); //$NON-NLS-1$ //$NON-NLS-2$
+                case "turnovers", "обороты" -> ar.getTurnoverSelectView(); //$NON-NLS-1$ //$NON-NLS-2$
+                case "balanceandturnovers", "остаткииобороты" -> ar.getBalanceAndTurnoverSelectView(); //$NON-NLS-1$ //$NON-NLS-2$
+                default -> null;
+            };
+        }
+        if (defsObj instanceof AccountingRegisterDbViewDefs acc) {
+            return switch (norm) {
+                case "balance", "остатки" -> acc.getBalanceSelectView(); //$NON-NLS-1$ //$NON-NLS-2$
+                case "turnovers", "обороты" -> acc.getTurnoverSelectView(); //$NON-NLS-1$ //$NON-NLS-2$
+                case "balanceandturnovers", "остаткииобороты" -> acc.getBalanceAndTurnoverSelectView(); //$NON-NLS-1$ //$NON-NLS-2$
+                case "drcrturnovers", "оборотыдткт" -> acc.getDrCrTurnoverSelectView(); //$NON-NLS-1$ //$NON-NLS-2$
+                case "extdimensions", "субконто" -> acc.getExtDimensionsView(); //$NON-NLS-1$ //$NON-NLS-2$
+                case "recordswithextdimensions", "движенияссубконто" -> acc.getRecordsWithExtDimensionSelectView(); //$NON-NLS-1$ //$NON-NLS-2$
+                default -> null;
+            };
+        }
+        if (defsObj instanceof CalculationRegisterDbViewDefs calc) {
+            return switch (norm) {
+                case "actionperiod", "периоддействия" -> calc.getActionPeriodSelectView(); //$NON-NLS-1$ //$NON-NLS-2$
+                case "scheduledata", "данныеграфика" -> calc.getScheduleDataSelectView(); //$NON-NLS-1$ //$NON-NLS-2$
+                default -> null;
+            };
+        }
+        if (defsObj instanceof SequenceDbViewDefs seq) {
+            return switch (norm) {
+                case "boundary", "границы" -> seq.getBoundaryView(); //$NON-NLS-1$ //$NON-NLS-2$
+                default -> null;
+            };
+        }
+        return null;
+    }
+
+    private DbViewDef resolveDbViewDefFromProjectScope(IProject project, String rawTableFqn, String normalizedFqn) {
+        if (project == null || gateway.getV8ProjectManager() == null) {
+            return null;
+        }
+        IV8Project v8Project = gateway.getV8ProjectManager().getProject(project);
+        if (v8Project == null) {
+            return null;
+        }
+        IDtProjectGlobalScopeProvider scopeProvider = resolveOptionalGlobalScopeProvider();
+        if (scopeProvider == null) {
+            return null;
+        }
+        List<IDtProject> dtProjects = new ArrayList<>();
+        if (v8Project.getDtProject() != null) {
+            dtProjects.add(v8Project.getDtProject());
+        }
+        if (v8Project instanceof IExtensionProject ext) {
+            IConfigurationProject parent = ext.getParent();
+            if (parent != null && parent.getDtProject() != null) {
+                dtProjects.add(parent.getDtProject());
+            }
+        }
+        Predicate<IEObjectDescription> filter = desc -> {
+            if (desc == null || desc.getEClass() == null) {
+                return false;
+            }
+            EClass eClass = desc.getEClass();
+            return DbViewPackage.Literals.DB_VIEW_SELECT_DEF.isSuperTypeOf(eClass)
+                    || DbViewPackage.Literals.DB_VIEW_TABLE_DEF.isSuperTypeOf(eClass);
+        };
+        for (IDtProject dtProject : dtProjects) {
+            IScope scope = scopeProvider.getScope(
+                    dtProject,
+                    DbViewPackage.Literals.CHANGEABLE_DB_VIEW_DEFS__CHANGE_VIEW,
+                    filter);
+            if (scope == null) {
+                continue;
+            }
+            for (IEObjectDescription desc : scope.getAllElements()) {
+                if (desc == null) {
+                    continue;
+                }
+                EObject obj = desc.getEObjectOrProxy();
+                if (!(obj instanceof DbViewDef view)) {
+                    continue;
+                }
+                String qName = desc.getQualifiedName() != null ? desc.getQualifiedName().toString() : null;
+                boolean matchesDesc = qName != null
+                        && (qName.equalsIgnoreCase(rawTableFqn) || qName.equalsIgnoreCase(normalizedFqn));
+                if (matchesDesc || matchesDbViewName(view, rawTableFqn, normalizedFqn)) {
+                    return view;
+                }
+            }
+        }
+        return null;
+    }
+
+    private IDtProjectGlobalScopeProvider resolveOptionalGlobalScopeProvider() {
+        try {
+            Object injector = EdtPluginInjectorLocator.formInjector();
+            IDtProjectGlobalScopeProvider svc = EdtPluginInjectorLocator.service(
+                    injector, IDtProjectGlobalScopeProvider.class);
+            if (svc != null) {
+                return svc;
+            }
+        } catch (RuntimeException ignored) {
+            // Fall through to ServiceAccess
+        }
+        try {
+            return com._1c.g5.wiring.ServiceAccess.get(IDtProjectGlobalScopeProvider.class);
+        } catch (RuntimeException ignored) {
+            return null;
+        }
+    }
+
+    private static DbViewDef toTransactionDbViewDef(DbViewDef candidate, FormPropertyContext context) {
+        if (candidate == null) {
+            return null;
+        }
+        DbViewDef resolved = candidate;
+        if (context != null && context.transaction() != null) {
+            try {
+                DbViewDef txView = context.transaction().toTransactionObject(resolved);
+                if (txView != null) {
+                    resolved = txView;
+                }
+            } catch (RuntimeException ignored) {
+                // Fall back to EMF resolution below
+            }
+        }
+        if (resolved.eIsProxy() && context != null && context.form() != null) {
+            EObject emfResolved = EcoreUtil.resolve(resolved, context.form());
+            if (emfResolved instanceof DbViewDef dbViewDef) {
+                resolved = dbViewDef;
+            }
+        }
+        return resolved;
+    }
+
+    private static boolean matchesDbViewName(DbViewDef view, String rawTableFqn, String normalizedFqn) {
+        if (view == null) {
+            return false;
+        }
+        String en = view.getName();
+        if (en != null && (en.equalsIgnoreCase(rawTableFqn) || en.equalsIgnoreCase(normalizedFqn))) {
+            return true;
+        }
+        String ru = view.getNameRu();
+        return ru != null && (ru.equalsIgnoreCase(rawTableFqn) || ru.equalsIgnoreCase(normalizedFqn));
+    }
+
+    private static String normalizeRussianDbViewFqn(String raw) {
+        int dot = raw.indexOf('.');
+        if (dot <= 0) {
+            return raw;
+        }
+        String prefix = raw.substring(0, dot).trim().toLowerCase(Locale.ROOT);
+        String rest = raw.substring(dot + 1);
+        String mapped = switch (prefix) {
+            case "справочник" -> "Catalog"; //$NON-NLS-1$ //$NON-NLS-2$
+            case "документ" -> "Document"; //$NON-NLS-1$ //$NON-NLS-2$
+            case "регистрсведений" -> "InformationRegister"; //$NON-NLS-1$ //$NON-NLS-2$
+            case "регистрнакопления" -> "AccumulationRegister"; //$NON-NLS-1$ //$NON-NLS-2$
+            case "регистрбухгалтерии" -> "AccountingRegister"; //$NON-NLS-1$ //$NON-NLS-2$
+            case "регистррасчета" -> "CalculationRegister"; //$NON-NLS-1$ //$NON-NLS-2$
+            case "журналдокументов" -> "DocumentJournal"; //$NON-NLS-1$ //$NON-NLS-2$
+            case "планобмена" -> "ExchangePlan"; //$NON-NLS-1$ //$NON-NLS-2$
+            case "планвидовхарактеристик" -> "ChartOfCharacteristicTypes"; //$NON-NLS-1$ //$NON-NLS-2$
+            case "плансчетов" -> "ChartOfAccounts"; //$NON-NLS-1$ //$NON-NLS-2$
+            case "планвидоврасчета" -> "ChartOfCalculationTypes"; //$NON-NLS-1$ //$NON-NLS-2$
+            case "бизнеспроцесс" -> "BusinessProcess"; //$NON-NLS-1$ //$NON-NLS-2$
+            case "задача" -> "Task"; //$NON-NLS-1$ //$NON-NLS-2$
+            case "константа" -> "Constant"; //$NON-NLS-1$ //$NON-NLS-2$
+            case "последовательность" -> "Sequence"; //$NON-NLS-1$ //$NON-NLS-2$
+            case "критерийотбора" -> "FilterCriterion"; //$NON-NLS-1$ //$NON-NLS-2$
+            case "перечисление" -> "Enum"; //$NON-NLS-1$ //$NON-NLS-2$
+            case "внешнийисточникданных" -> "ExternalDataSource"; //$NON-NLS-1$ //$NON-NLS-2$
+            default -> null;
+        };
+        return mapped != null ? mapped + "." + rest : raw; //$NON-NLS-1$
     }
 
     /**
@@ -5476,6 +5976,20 @@ public class EdtMetadataService {
             }
         }
         if(object instanceof FormGroup group&&group.getExtInfo()!=null){result.put("extInfoType",group.getExtInfo().eClass().getName());result.put("extInfo",collectScalarProperties(group.getExtInfo(),includeTitles));}
+        if (object instanceof Button button) {
+            if (button.getFont() != null) {
+                Map<String, Object> fontInfo = FormAppearancePropertyHelper.describeFont(button.getFont(), null);
+                if (fontInfo != null && !fontInfo.isEmpty()) {
+                    result.put("font", fontInfo); //$NON-NLS-1$
+                }
+            }
+            if (button.getPicture() != null) {
+                String pictureInfo = FormAppearancePropertyHelper.describePicture(button.getPicture());
+                if (pictureInfo != null && !pictureInfo.isBlank()) {
+                    result.put("picture", pictureInfo); //$NON-NLS-1$
+                }
+            }
+        }
         return result;
     }
 
@@ -5745,14 +6259,14 @@ public class EdtMetadataService {
                 persistenceFqn[0] = standardAttribute.parentFqn();
                 return request.targetFqn();
             }
-            MdObject target = resolveByFqn(txConfiguration, request.targetFqn());
+            MdObject target = resolveByFqn(txConfiguration, request.targetFqn(), transaction, null, project);
             if (target == null) {
                 throw new MetadataOperationException(
                         MetadataOperationCode.METADATA_NOT_FOUND,
                         "Metadata object not found: " + request.targetFqn(), false); //$NON-NLS-1$
             }
             applyObjectChanges(txConfiguration, target, request.changes(), request.targetFqn(),
-                    transaction, capturedTypes, platformVersion, extraExportFqns, extraVerifyFqns, opId);
+                    transaction, capturedTypes, platformVersion, extraExportFqns, extraVerifyFqns, opId, project);
             if (target instanceof Configuration) {
                 assignUuidIfMissing(target, opId, request.targetFqn());
             } else {
@@ -7712,7 +8226,7 @@ public class EdtMetadataService {
             String fqn
     ) {
         if (txConfiguration != null) {
-            MdObject resolved = resolveByFqn(txConfiguration, fqn);
+            MdObject resolved = resolveByFqn(txConfiguration, fqn, transaction, null, project);
             if (resolved != null) {
                 return resolved;
             }
@@ -7907,7 +8421,7 @@ public class EdtMetadataService {
         }
         try {
             EObject mapped = transaction.toTransactionObject(object);
-            if (mapped instanceof MdObject mdObject) {
+            if (mapped instanceof MdObject mdObject && !mdObject.eIsProxy()) {
                 return mdObject;
             }
         } catch (RuntimeException e) {
@@ -7919,7 +8433,7 @@ public class EdtMetadataService {
         }
         try {
             EObject byUri = transaction.getObjectByUri(uri);
-            if (byUri instanceof MdObject mdObject) {
+            if (byUri instanceof MdObject mdObject && !mdObject.eIsProxy()) {
                 return mdObject;
             }
         } catch (RuntimeException e) {
@@ -7927,7 +8441,7 @@ public class EdtMetadataService {
         }
         try {
             EObject external = transaction.getExternalObjectByUri(uri);
-            if (external instanceof MdObject mdObject) {
+            if (external instanceof MdObject mdObject && !mdObject.eIsProxy()) {
                 return mdObject;
             }
         } catch (RuntimeException e) {
@@ -7937,6 +8451,16 @@ public class EdtMetadataService {
     }
 
     private MdObject resolveByFqn(Configuration configuration, String fqn) {
+        return resolveByFqn(configuration, fqn, null, null, null);
+    }
+
+    private MdObject resolveByFqn(
+            Configuration configuration,
+            String fqn,
+            IBmPlatformTransaction transaction,
+            IBmTransaction readTransaction,
+            IProject project
+    ) {
         LOG.debug("resolveByFqn: %s", fqn); //$NON-NLS-1$
         String trimmed = fqn != null ? fqn.trim() : ""; //$NON-NLS-1$
         String[] parts = !trimmed.isEmpty() ? trimmed.split("\\.") : new String[0]; //$NON-NLS-1$
@@ -7955,28 +8479,283 @@ public class EdtMetadataService {
                     MetadataOperationCode.METADATA_PARENT_NOT_FOUND,
                     "Parent FQN must be <Type>.<Name>[.<Marker>.<Name>...]", false); //$NON-NLS-1$
         }
+        if (parts.length % 2 != 0) {
+            throw new MetadataOperationException(
+                    MetadataOperationCode.METADATA_PARENT_NOT_FOUND,
+                    "Nested FQN segments must be marker/name pairs: " + fqn, false); //$NON-NLS-1$
+        }
 
-        MdObject current = findTopLevel(configuration, parts[0], parts[1]);
+        IBmPlatformTransaction effectivePlatformTx = resolveEffectivePlatformTransaction(configuration, transaction);
+        IBmTransaction effectiveReadTx = resolveEffectiveReadTransaction(configuration, readTransaction);
+
+        MdObject current = configuration != null ? findTopLevel(configuration, parts[0], parts[1]) : null;
         LOG.debug("resolveByFqn top-level type=%s name=%s found=%s", // $NON-NLS-1$
                 parts[0], parts[1], current != null);
-        if (current == null) {
-            return null;
-        }
-        for (int i = 2; i < parts.length; i += 2) {
-            if (i + 1 >= parts.length) {
-                throw new MetadataOperationException(
-                        MetadataOperationCode.METADATA_PARENT_NOT_FOUND,
-                        "Nested FQN segments must be marker/name pairs: " + fqn, false); //$NON-NLS-1$
+        if (current != null) {
+            for (int i = 2; i < parts.length; i += 2) {
+                String marker = parts[i];
+                String name = parts[i + 1];
+                current = findNestedChild(current, marker, name, effectivePlatformTx, effectiveReadTx);
+                LOG.debug("resolveByFqn nested marker=%s name=%s found=%s", marker, name, current != null); //$NON-NLS-1$
+                if (current == null) {
+                    break;
+                }
             }
-            String marker = parts[i];
-            String name = parts[i + 1];
-            current = findNestedChild(current, marker, name);
-            LOG.debug("resolveByFqn nested marker=%s name=%s found=%s", marker, name, current != null); //$NON-NLS-1$
-            if (current == null) {
+            if (current != null) {
+                return current;
+            }
+        }
+        return resolveByBmTopObjectFallback(configuration, parts, effectivePlatformTx, effectiveReadTx, project);
+    }
+
+    private IBmPlatformTransaction resolveEffectivePlatformTransaction(
+            Configuration configuration,
+            IBmPlatformTransaction explicit
+    ) {
+        if (explicit != null) {
+            return explicit;
+        }
+        if (configuration instanceof IBmObject bmObject) {
+            try {
+                return bmObject.bmGetPlatformTransaction();
+            } catch (RuntimeException ignored) {
                 return null;
             }
         }
-        return current;
+        return null;
+    }
+
+    private IBmTransaction resolveEffectiveReadTransaction(
+            Configuration configuration,
+            IBmTransaction explicit
+    ) {
+        if (explicit != null) {
+            return explicit;
+        }
+        if (configuration instanceof IBmObject bmObject) {
+            try {
+                return bmObject.bmGetTransaction();
+            } catch (RuntimeException ignored) {
+                return null;
+            }
+        }
+        return null;
+    }
+
+    private MdObject resolveByBmTopObjectFallback(
+            Configuration configuration,
+            String[] parts,
+            IBmPlatformTransaction platformTx,
+            IBmTransaction readTx,
+            IProject project
+    ) {
+        if (platformTx == null && readTx == null) {
+            return null;
+        }
+        String[] canonicalParts = canonicalizeBmFqnParts(parts);
+        for (int prefixLen = canonicalParts.length; prefixLen >= 2; prefixLen -= 2) {
+            String prefixFqn = joinFqnPrefix(canonicalParts, prefixLen);
+            MdObject bmTop = lookupBmTopObjectByFqn(configuration, project, platformTx, readTx, prefixFqn);
+            if (bmTop == null || bmTop.eIsProxy()) {
+                continue;
+            }
+            MdObject current = bmTop;
+            boolean ok = true;
+            for (int i = prefixLen; i < parts.length; i += 2) {
+                current = findNestedChild(current, parts[i], parts[i + 1], platformTx, readTx);
+                if (current == null) {
+                    ok = false;
+                    break;
+                }
+            }
+            if (ok) {
+                LOG.debug("resolveByFqn resolved via BM top-object fallback: prefix=%s", prefixFqn); //$NON-NLS-1$
+                return current;
+            }
+        }
+        return null;
+    }
+
+    private MdObject lookupBmTopObjectByFqn(
+            Configuration configuration,
+            IProject project,
+            IBmPlatformTransaction platformTx,
+            IBmTransaction readTx,
+            String fqn
+    ) {
+        if (fqn == null || fqn.isBlank()) {
+            return null;
+        }
+        if (readTx != null) {
+            try {
+                IBmObject exact = readTx.getTopObjectByFqn(fqn);
+                if (exact instanceof MdObject md && !md.eIsProxy()) {
+                    return md;
+                }
+            } catch (RuntimeException ignored) {
+                // Fall through to ignore-case lookup.
+            }
+            try {
+                Iterator<IBmObject> it = readTx.getTopObjectsByFqnIgnoreCase(fqn);
+                MdObject first = firstNonProxyMdObject(it);
+                if (first != null) {
+                    return first;
+                }
+            } catch (RuntimeException ignored) {
+                // Fall through to platformTx if available.
+            }
+        }
+        if (platformTx != null) {
+            IBmNamespace namespace = resolveBmNamespace(configuration, project);
+            try {
+                IBmObject exact = platformTx.getTopObjectByFqn(namespace, fqn);
+                if (exact instanceof MdObject md && !md.eIsProxy()) {
+                    return md;
+                }
+            } catch (RuntimeException ignored) {
+                // Fall through to ignore-case lookup.
+            }
+            try {
+                Iterator<IBmObject> it = platformTx.getTopObjectsByFqnIgnoreCase(namespace, fqn);
+                MdObject first = firstNonProxyMdObject(it);
+                if (first != null) {
+                    return first;
+                }
+            } catch (RuntimeException ignored) {
+                // Ignore when transaction mock/runtime does not support ignore-case lookup.
+            }
+        }
+        return null;
+    }
+
+    private MdObject firstNonProxyMdObject(Iterator<IBmObject> iterator) {
+        if (iterator == null) {
+            return null;
+        }
+        while (iterator.hasNext()) {
+            IBmObject candidate = iterator.next();
+            if (candidate instanceof MdObject md && !md.eIsProxy()) {
+                return md;
+            }
+        }
+        return null;
+    }
+
+    private IBmNamespace resolveBmNamespace(Configuration configuration, IProject project) {
+        if (configuration instanceof IBmObject bmObject) {
+            try {
+                IBmNamespace ns = bmObject.bmGetNamespace();
+                if (ns != null) {
+                    return ns;
+                }
+            } catch (RuntimeException ignored) {
+                // Fall through to model manager lookup.
+            }
+        }
+        if (project != null) {
+            try {
+                IBmModelManager modelManager = gateway.getBmModelManager();
+                if (modelManager != null) {
+                    return modelManager.getBmNamespace(project);
+                }
+            } catch (RuntimeException ignored) {
+                return null;
+            }
+        }
+        return null;
+    }
+
+    private String[] canonicalizeBmFqnParts(String[] parts) {
+        String[] canonical = new String[parts.length];
+        for (int i = 0; i < parts.length; i++) {
+            String part = parts[i] == null ? "" : parts[i].trim(); //$NON-NLS-1$
+            if (i == 0) {
+                try {
+                    canonical[i] = MetadataKind.fromString(part).getFqnPrefix();
+                } catch (MetadataOperationException e) {
+                    canonical[i] = part;
+                }
+            } else if (i % 2 == 0) {
+                canonical[i] = canonicalizeNestedMarker(part);
+            } else {
+                canonical[i] = part;
+            }
+        }
+        return canonical;
+    }
+
+    private String canonicalizeNestedMarker(String marker) {
+        if (isSubsystemMarker(marker)) {
+            return "Subsystem"; //$NON-NLS-1$
+        }
+        if (isTableMarker(marker)) {
+            return "Table"; //$NON-NLS-1$
+        }
+        if (isCubeMarker(marker)) {
+            return "Cube"; //$NON-NLS-1$
+        }
+        if (isDimensionTableMarker(marker)) {
+            return "DimensionTable"; //$NON-NLS-1$
+        }
+        if (isFunctionMarker(marker)) {
+            return "Function"; //$NON-NLS-1$
+        }
+        if (isFieldMarker(marker)) {
+            return "Field"; //$NON-NLS-1$
+        }
+        if (isDimensionMarker(marker)) {
+            return "Dimension"; //$NON-NLS-1$
+        }
+        if (isResourceMarker(marker)) {
+            return "Resource"; //$NON-NLS-1$
+        }
+        return marker;
+    }
+
+    private String joinFqnPrefix(String[] parts, int length) {
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < length; i++) {
+            if (i > 0) {
+                sb.append('.');
+            }
+            sb.append(parts[i]);
+        }
+        return sb.toString();
+    }
+
+    private MdObject toReadTransactionMdObject(IBmTransaction transaction, MdObject object) {
+        if (transaction == null || object == null) {
+            return null;
+        }
+        try {
+            EObject mapped = transaction.toTransactionObject(object);
+            if (mapped instanceof MdObject mdObject && !mdObject.eIsProxy()) {
+                return mdObject;
+            }
+        } catch (RuntimeException ignored) {
+            // Fall through to URI lookup.
+        }
+        URI uri = EcoreUtil.getURI(object);
+        if (uri == null) {
+            return null;
+        }
+        try {
+            EObject byUri = transaction.getObjectByUri(uri);
+            if (byUri instanceof MdObject mdObject && !mdObject.eIsProxy()) {
+                return mdObject;
+            }
+        } catch (RuntimeException ignored) {
+            // Fall through to external URI lookup.
+        }
+        try {
+            EObject external = transaction.getExternalObjectByUri(uri);
+            if (external instanceof MdObject mdObject && !mdObject.eIsProxy()) {
+                return mdObject;
+            }
+        } catch (RuntimeException ignored) {
+            // Keep unresolved.
+        }
+        return null;
     }
 
     private String resolveOwnerMdoWorkspacePath(IProject project, String ownerFqn) {
@@ -8190,19 +8969,50 @@ public class EdtMetadataService {
     }
 
     private MdObject findNestedChild(MdObject parent, String marker, String childName) {
+        return findNestedChild(parent, marker, childName, null, null);
+    }
+
+    private MdObject findNestedChild(
+            MdObject parent,
+            String marker,
+            String childName,
+            IBmPlatformTransaction platformTx,
+            IBmTransaction readTx
+    ) {
         String normalizedMarker = normalizeToken(marker);
-        // Subsystem.subsystems is a non-containment EReference in EDT's EMF model because each
-        // nested Subsystem is an independent BM top object with its own .mdo file.
+        // Non-containment parent->child EReferences in EDT's EMF model where each child
+        // is an independent BM top object with its own .mdo file:
+        // Subsystem.subsystems, ExternalDataSource.tables, ExternalDataSource.cubes, Cube.dimensionTables.
         if (parent instanceof Subsystem parentSubsystem
                 && (normalizedMarker.isBlank() || isSubsystemMarker(normalizedMarker))) {
-            List<Subsystem> nested = parentSubsystem.getSubsystems();
-            if (nested != null) {
-                for (Subsystem child : nested) {
-                    if (child != null && !child.eIsProxy()
-                            && childName != null && childName.equalsIgnoreCase(child.getName())) {
-                        return child;
-                    }
+            MdObject found = findNonContainmentChild(
+                    parent, parentSubsystem.getSubsystems(), childName, platformTx, readTx);
+            if (found != null) {
+                return found;
+            }
+        }
+        if (parent instanceof ExternalDataSource parentDataSource) {
+            if (normalizedMarker.isBlank() || isTableMarker(normalizedMarker)) {
+                MdObject found = findNonContainmentChild(
+                        parent, parentDataSource.getTables(), childName, platformTx, readTx);
+                if (found != null) {
+                    return found;
                 }
+            }
+            if (normalizedMarker.isBlank() || isCubeMarker(normalizedMarker)) {
+                MdObject found = findNonContainmentChild(
+                        parent, parentDataSource.getCubes(), childName, platformTx, readTx);
+                if (found != null) {
+                    return found;
+                }
+            }
+        }
+        if (parent instanceof Cube parentCube
+                && (normalizedMarker.isBlank() || isDimensionTableMarker(normalizedMarker))) {
+            MdObject found = findNonContainmentChild(
+                    parent, parentCube.getDimensionTables(), childName, platformTx, readTx);
+            if (found != null) {
+                return found;
             }
         }
         for (EStructuralFeature feature : parent.eClass().getEAllStructuralFeatures()) {
@@ -8218,7 +9028,7 @@ public class EdtMetadataService {
                 if (!(value instanceof MdObject child)) {
                     continue;
                 }
-                if (!childName.equalsIgnoreCase(child.getName())) {
+                if (childName == null || !childName.equalsIgnoreCase(child.getName())) {
                     continue;
                 }
                 if (matchesMarker(normalizedMarker, feature.getName(), child.eClass().getName())) {
@@ -8229,10 +9039,65 @@ public class EdtMetadataService {
         return null;
     }
 
+    private MdObject findNonContainmentChild(
+            MdObject parent,
+            List<? extends MdObject> children,
+            String childName,
+            IBmPlatformTransaction platformTx,
+            IBmTransaction readTx
+    ) {
+        if (children == null || childName == null) {
+            return null;
+        }
+        for (MdObject child : children) {
+            if (child == null) {
+                continue;
+            }
+            MdObject candidate = resolveNonContainmentProxy(parent, child, platformTx, readTx);
+            if (candidate != null && !candidate.eIsProxy() && childName.equalsIgnoreCase(candidate.getName())) {
+                return candidate;
+            }
+        }
+        return null;
+    }
+
+    private MdObject resolveNonContainmentProxy(
+            MdObject parent,
+            MdObject child,
+            IBmPlatformTransaction platformTx,
+            IBmTransaction readTx
+    ) {
+        if (child == null || !child.eIsProxy()) {
+            return child;
+        }
+        try {
+            EObject resolved = EcoreUtil.resolve(child, parent);
+            if (resolved instanceof MdObject md && !md.eIsProxy()) {
+                return md;
+            }
+        } catch (RuntimeException ignored) {
+            // Fall through to BM transaction URI resolution.
+        }
+        if (platformTx != null) {
+            MdObject txResolved = toTransactionMdObject(platformTx, child);
+            if (txResolved != null && !txResolved.eIsProxy()) {
+                return txResolved;
+            }
+        }
+        if (readTx != null) {
+            MdObject readResolved = toReadTransactionMdObject(readTx, child);
+            if (readResolved != null && !readResolved.eIsProxy()) {
+                return readResolved;
+            }
+        }
+        return child;
+    }
+
     private boolean matchesMarker(String marker, String featureName, String className) {
         if (marker == null || marker.isBlank()) {
             return true;
         }
+        String canonicalMarker = normalizeToken(canonicalizeNestedMarker(marker));
         String normalizedFeature = normalizeToken(featureName);
         String singularFeature = singularize(normalizedFeature);
         String normalizedClass = normalizeToken(className);
@@ -8240,13 +9105,18 @@ public class EdtMetadataService {
         return marker.equals(normalizedFeature)
                 || marker.equals(singularFeature)
                 || marker.equals(normalizedClass)
-                || marker.equals(shortClass);
+                || marker.equals(shortClass)
+                || canonicalMarker.equals(normalizedFeature)
+                || canonicalMarker.equals(singularFeature)
+                || canonicalMarker.equals(normalizedClass)
+                || canonicalMarker.equals(shortClass);
     }
 
     private String extractShortClassMarker(String className) {
         String normalized = className != null ? className : ""; //$NON-NLS-1$
         String[] tails = {
-                "Attribute", "TabularSection", "Command", "Form", "Template", "Dimension", "Resource", "Requisite", "EnumValue" //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$ //$NON-NLS-6$ //$NON-NLS-7$ //$NON-NLS-8$ //$NON-NLS-9$
+                "Attribute", "TabularSection", "Command", "Form", "Template", "Dimension", "Resource", "Requisite", "EnumValue", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$ //$NON-NLS-6$ //$NON-NLS-7$ //$NON-NLS-8$ //$NON-NLS-9$
+                "Field", "Function", "DimensionTable", "Table", "Cube" //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$
         };
         for (String tail : tails) {
             if (normalized.endsWith(tail)) {
@@ -8834,7 +9704,7 @@ public class EdtMetadataService {
             String platformVersion
     ) {
         applyObjectChanges(configuration, target, changes, targetFqn, transaction, preResolvedTypes,
-                platformVersion, null, null, null);
+                platformVersion, null, null, null, null);
     }
 
     @SuppressWarnings("unchecked")
@@ -8848,7 +9718,8 @@ public class EdtMetadataService {
             String platformVersion,
             Set<String> extraExportFqns,
             Set<String> extraVerifyFqns,
-            String opId
+            String opId,
+            IProject project
     ) {
         Map<String, Object> setChanges = normalizeSetChangesForTarget(target, asMap(changes.get("set"))); //$NON-NLS-1$
         List<?> unsetChanges = changes.get("unset") instanceof List<?> list ? list : List.of(); //$NON-NLS-1$
@@ -8914,7 +9785,7 @@ public class EdtMetadataService {
                 continue;
             }
             setFeatureValue(configuration, target, key, entry.getValue(), transaction, preResolvedTypes,
-                    platformVersion);
+                    platformVersion, project);
         }
 
         for (Object rawKey : unsetChanges) {
@@ -8946,7 +9817,7 @@ public class EdtMetadataService {
             allChildOps.addAll(syntheticChildOps);
         }
         applyChildOperations(configuration, targetFqn, allChildOps, transaction, preResolvedTypes, platformVersion,
-                extraExportFqns, extraVerifyFqns, opId);
+                extraExportFqns, extraVerifyFqns, opId, project);
     }
 
     private Map<String, Object> normalizeSetChangesForTarget(MdObject target, Map<String, Object> rawSetChanges) {
@@ -9166,7 +10037,8 @@ public class EdtMetadataService {
             String platformVersion,
             Set<String> extraExportFqns,
             Set<String> extraVerifyFqns,
-            String opId
+            String opId,
+            IProject project
     ) {
         for (Map<String, Object> op : childOps) {
             String opType = asString(op.get("op")); //$NON-NLS-1$
@@ -9199,7 +10071,7 @@ public class EdtMetadataService {
                         "child_fqn is outside target object scope: " + childFqn, false); //$NON-NLS-1$
             }
 
-            MdObject child = resolveByFqn(configuration, childFqn);
+            MdObject child = resolveByFqn(configuration, childFqn, transaction, null, project);
             if (child == null) {
                 throw new MetadataOperationException(
                         MetadataOperationCode.METADATA_NOT_FOUND,
@@ -9209,19 +10081,19 @@ public class EdtMetadataService {
 
             switch (normalizedOp) {
                 case "renamechild", "rename" -> { //$NON-NLS-1$ //$NON-NLS-2$
-                    if (child instanceof Subsystem) {
+                    if (isIndependentBmChild(child)) {
                         throw new MetadataOperationException(
                                 MetadataOperationCode.INVALID_METADATA_CHANGE,
-                                "Renaming nested Subsystem via children_ops is not supported; " //$NON-NLS-1$
+                                "Renaming nested " + child.eClass().getName() + " via children_ops is not supported; " //$NON-NLS-1$ //$NON-NLS-2$
                                         + "use edt_rename_metadata on " + childFqn, false); //$NON-NLS-1$
                     }
                     renameChildObject(child, childFqn, asString(op.get("new_name"))); //$NON-NLS-1$
                 }
                 case "deletechild", "delete", "remove" -> { //$NON-NLS-1$ //$NON-NLS-2$
-                    if (child instanceof Subsystem) {
+                    if (isIndependentBmChild(child)) {
                         throw new MetadataOperationException(
                                 MetadataOperationCode.INVALID_METADATA_CHANGE,
-                                "Deleting nested Subsystem via children_ops is not supported; " //$NON-NLS-1$
+                                "Deleting nested " + child.eClass().getName() + " via children_ops is not supported; " //$NON-NLS-1$ //$NON-NLS-2$
                                         + "use delete_metadata on " + childFqn, false); //$NON-NLS-1$
                     }
                     boolean recursive = asBoolean(op.get("recursive")); //$NON-NLS-1$
@@ -9267,8 +10139,8 @@ public class EdtMetadataService {
                     }
                     applyObjectChanges(configuration, child, nestedChanges, childFqn,
                             transaction, preResolvedTypes, platformVersion,
-                            extraExportFqns, extraVerifyFqns, opId);
-                    if (child instanceof Subsystem) {
+                            extraExportFqns, extraVerifyFqns, opId, project);
+                    if (isIndependentBmChild(child)) {
                         ensureUuidsRecursively(child, opId, childFqn);
                         recordExportTopFqn(child, childFqn, extraExportFqns);
                         if (extraVerifyFqns != null) {
@@ -9413,7 +10285,7 @@ public class EdtMetadataService {
             return false;
         }
         for (int i = 0; i < targetParts.length; i++) {
-            if (i % 2 == 0 && isSubsystemMarker(targetParts[i]) && isSubsystemMarker(childParts[i])) {
+            if (i % 2 == 0 && sameMetadataMarker(targetParts[i], childParts[i])) {
                 continue;
             }
             if (!targetParts[i].equalsIgnoreCase(childParts[i])) {
@@ -9421,6 +10293,41 @@ public class EdtMetadataService {
             }
         }
         return true;
+    }
+
+    private boolean isIndependentBmChild(MdObject child) {
+        return child instanceof Subsystem
+                || child instanceof com._1c.g5.v8.dt.metadata.mdclass.Table
+                || child instanceof Cube
+                || child instanceof DimensionTable;
+    }
+
+    private boolean sameMetadataMarker(String left, String right) {
+        if (left == null || right == null) {
+            return false;
+        }
+        if (left.equalsIgnoreCase(right)) {
+            return true;
+        }
+        if (isSubsystemMarker(left) && isSubsystemMarker(right)) {
+            return true;
+        }
+        if (isExternalDataSourceMarker(left) && isExternalDataSourceMarker(right)) {
+            return true;
+        }
+        if (isTableMarker(left) && isTableMarker(right)) {
+            return true;
+        }
+        if (isCubeMarker(left) && isCubeMarker(right)) {
+            return true;
+        }
+        if (isDimensionTableMarker(left) && isDimensionTableMarker(right)) {
+            return true;
+        }
+        if (isFunctionMarker(left) && isFunctionMarker(right)) {
+            return true;
+        }
+        return isFieldMarker(left) && isFieldMarker(right);
     }
 
     private void recordExportTopFqn(MdObject object, String fallbackFqn, Set<String> exportFqns) {
@@ -9468,6 +10375,12 @@ public class EdtMetadataService {
 
     private void setFeatureValue(Configuration configuration, MdObject target, String fieldName, Object value,
             IBmPlatformTransaction transaction, Map<String, TypeItem> preResolvedTypes, String platformVersion) {
+        setFeatureValue(configuration, target, fieldName, value, transaction, preResolvedTypes, platformVersion, null);
+    }
+
+    private void setFeatureValue(Configuration configuration, MdObject target, String fieldName, Object value,
+            IBmPlatformTransaction transaction, Map<String, TypeItem> preResolvedTypes, String platformVersion,
+            IProject project) {
         if ("uuid".equalsIgnoreCase(fieldName)) { //$NON-NLS-1$
             throw new MetadataOperationException(
                     MetadataOperationCode.INVALID_METADATA_CHANGE,
@@ -9543,7 +10456,7 @@ public class EdtMetadataService {
             if (applyTypeDescriptionProperty(configuration, target, reference, value, transaction, preResolvedTypes)) {
                 return;
             }
-            applyReferenceValue(configuration, target, reference, value);
+            applyReferenceValue(configuration, target, reference, value, transaction, project);
             return;
         }
         if (eFeature.isMany()) {
@@ -11649,7 +12562,9 @@ public class EdtMetadataService {
             Configuration configuration,
             MdObject target,
             EReference reference,
-            Object value
+            Object value,
+            IBmPlatformTransaction transaction,
+            IProject project
     ) {
         if (reference.isContainment()) {
             if (applyStringMapReferenceValue(target, reference, value)) {
@@ -11663,7 +12578,7 @@ public class EdtMetadataService {
         }
 
         if (reference.isMany()) {
-            Collection<Object> resolved = resolveReferenceValues(configuration, reference, value);
+            Collection<Object> resolved = resolveReferenceValues(configuration, reference, value, transaction, project);
             Object raw = target.eGet(reference);
             if (raw instanceof Collection<?> current) {
                 Collection<Object> typed = (Collection<Object>) current;
@@ -11675,7 +12590,7 @@ public class EdtMetadataService {
             return;
         }
 
-        Object resolved = resolveSingleReferenceValue(configuration, reference, value);
+        Object resolved = resolveSingleReferenceValue(configuration, reference, value, transaction, project);
         target.eSet(reference, resolved);
     }
 
@@ -11821,7 +12736,9 @@ public class EdtMetadataService {
     private Collection<Object> resolveReferenceValues(
             Configuration configuration,
             EReference reference,
-            Object rawValue
+            Object rawValue,
+            IBmPlatformTransaction transaction,
+            IProject project
     ) {
         List<?> source;
         if (rawValue == null) {
@@ -11834,7 +12751,7 @@ public class EdtMetadataService {
 
         List<Object> resolved = new ArrayList<>(source.size());
         for (Object item : source) {
-            Object value = resolveSingleReferenceValue(configuration, reference, item);
+            Object value = resolveSingleReferenceValue(configuration, reference, item, transaction, project);
             if (value != null) {
                 resolved.add(value);
             }
@@ -11845,7 +12762,9 @@ public class EdtMetadataService {
     private Object resolveSingleReferenceValue(
             Configuration configuration,
             EReference reference,
-            Object rawValue
+            Object rawValue,
+            IBmPlatformTransaction transaction,
+            IProject project
     ) {
         if (rawValue == null) {
             return null;
@@ -11863,12 +12782,18 @@ public class EdtMetadataService {
                             + reference.getName(),
                     false); //$NON-NLS-1$
         }
-        MdObject resolved = resolveByFqn(configuration, fqn);
+        MdObject resolved = resolveByFqn(configuration, fqn, transaction, null, project);
         if (resolved == null) {
             throw new MetadataOperationException(
                     MetadataOperationCode.METADATA_NOT_FOUND,
                     "Referenced metadata object not found: " + fqn,
                     false); //$NON-NLS-1$
+        }
+        if (transaction != null) {
+            MdObject txResolved = toTransactionMdObject(transaction, resolved);
+            if (txResolved != null && !txResolved.eIsProxy()) {
+                resolved = txResolved;
+            }
         }
         ensureReferenceTypeCompatible(reference, resolved, fqn);
         return resolved;
@@ -12067,6 +12992,16 @@ public class EdtMetadataService {
                 && !subsystem.getSubsystems().isEmpty()) {
             return true;
         }
+        if (target instanceof ExternalDataSource externalDataSource
+                && ((externalDataSource.getTables() != null && !externalDataSource.getTables().isEmpty())
+                        || (externalDataSource.getCubes() != null && !externalDataSource.getCubes().isEmpty()))) {
+            return true;
+        }
+        if (target instanceof Cube cube
+                && cube.getDimensionTables() != null
+                && !cube.getDimensionTables().isEmpty()) {
+            return true;
+        }
         for (EStructuralFeature feature : target.eClass().getEAllStructuralFeatures()) {
             if (!(feature instanceof EReference reference) || !reference.isContainment()) {
                 continue;
@@ -12255,6 +13190,76 @@ public class EdtMetadataService {
                 || "подсистемы".equals(normalized); //$NON-NLS-1$
     }
 
+    private boolean isExternalDataSourceMarker(String token) {
+        String normalized = normalizeToken(token);
+        return "externaldatasource".equals(normalized) //$NON-NLS-1$
+                || "externaldatasources".equals(normalized) //$NON-NLS-1$
+                || "внешнийисточникданных".equals(normalized) //$NON-NLS-1$
+                || "внешниеисточникиданных".equals(normalized); //$NON-NLS-1$
+    }
+
+    private boolean isTableMarker(String token) {
+        String normalized = normalizeToken(token);
+        return "table".equals(normalized) //$NON-NLS-1$
+                || "tables".equals(normalized) //$NON-NLS-1$
+                || "таблица".equals(normalized) //$NON-NLS-1$
+                || "таблицы".equals(normalized); //$NON-NLS-1$
+    }
+
+    private boolean isCubeMarker(String token) {
+        String normalized = normalizeToken(token);
+        return "cube".equals(normalized) //$NON-NLS-1$
+                || "cubes".equals(normalized) //$NON-NLS-1$
+                || "куб".equals(normalized) //$NON-NLS-1$
+                || "кубы".equals(normalized); //$NON-NLS-1$
+    }
+
+    private boolean isDimensionTableMarker(String token) {
+        String normalized = normalizeToken(token);
+        return "dimensiontable".equals(normalized) //$NON-NLS-1$
+                || "dimensiontables".equals(normalized) //$NON-NLS-1$
+                || "таблицаизмерения".equals(normalized) //$NON-NLS-1$
+                || "таблицыизмерения".equals(normalized) //$NON-NLS-1$
+                || "таблицаизмерений".equals(normalized) //$NON-NLS-1$
+                || "таблицыизмерений".equals(normalized); //$NON-NLS-1$
+    }
+
+    private boolean isFunctionMarker(String token) {
+        String normalized = normalizeToken(token);
+        return "function".equals(normalized) //$NON-NLS-1$
+                || "functions".equals(normalized) //$NON-NLS-1$
+                || "функция".equals(normalized) //$NON-NLS-1$
+                || "функции".equals(normalized); //$NON-NLS-1$
+    }
+
+    private boolean isFieldMarker(String token) {
+        String normalized = normalizeToken(token);
+        return "field".equals(normalized) //$NON-NLS-1$
+                || "fields".equals(normalized) //$NON-NLS-1$
+                || "tablefield".equals(normalized) //$NON-NLS-1$
+                || "tablefields".equals(normalized) //$NON-NLS-1$
+                || "поле".equals(normalized) //$NON-NLS-1$
+                || "поля".equals(normalized) //$NON-NLS-1$
+                || "полетаблицы".equals(normalized) //$NON-NLS-1$
+                || "полятаблицы".equals(normalized); //$NON-NLS-1$
+    }
+
+    private boolean isDimensionMarker(String token) {
+        String normalized = normalizeToken(token);
+        return "dimension".equals(normalized) //$NON-NLS-1$
+                || "dimensions".equals(normalized) //$NON-NLS-1$
+                || "измерение".equals(normalized) //$NON-NLS-1$
+                || "измерения".equals(normalized); //$NON-NLS-1$
+    }
+
+    private boolean isResourceMarker(String token) {
+        String normalized = normalizeToken(token);
+        return "resource".equals(normalized) //$NON-NLS-1$
+                || "resources".equals(normalized) //$NON-NLS-1$
+                || "ресурс".equals(normalized) //$NON-NLS-1$
+                || "ресурсы".equals(normalized); //$NON-NLS-1$
+    }
+
     private String extractTopLevelFqn(String fqn) {
         if (isConfigurationRootFqn(fqn)) {
             return "Configuration"; //$NON-NLS-1$
@@ -12273,6 +13278,18 @@ public class EdtMetadataService {
                     break;
                 }
                 nested.append(".Subsystem.").append(parts[i + 1]); //$NON-NLS-1$
+            }
+            return nested.toString();
+        }
+        if (isExternalDataSourceMarker(parts[0])) {
+            StringBuilder nested = new StringBuilder("ExternalDataSource.").append(parts[1]); //$NON-NLS-1$
+            if (parts.length >= 4 && isTableMarker(parts[2])) {
+                nested.append(".Table.").append(parts[3]); //$NON-NLS-1$
+            } else if (parts.length >= 4 && isCubeMarker(parts[2])) {
+                nested.append(".Cube.").append(parts[3]); //$NON-NLS-1$
+                if (parts.length >= 6 && isDimensionTableMarker(parts[4])) {
+                    nested.append(".DimensionTable.").append(parts[5]); //$NON-NLS-1$
+                }
             }
             return nested.toString();
         }
@@ -13127,20 +14144,38 @@ public class EdtMetadataService {
         String trimmed = fqn.trim();
         targets.add(trimmed);
         String[] parts = trimmed.split("\\."); //$NON-NLS-1$
-        if (parts.length < 4 || parts.length % 2 != 0 || !isSubsystemMarker(parts[0])) {
+        if (parts.length < 4 || parts.length % 2 != 0) {
             return;
         }
-        for (int i = 2; i < parts.length; i += 2) {
-            if (!isSubsystemMarker(parts[i])) {
-                return;
+        if (isSubsystemMarker(parts[0])) {
+            for (int i = 2; i < parts.length; i += 2) {
+                if (!isSubsystemMarker(parts[i])) {
+                    return;
+                }
             }
+            for (int len = parts.length - 2; len >= 2; len -= 2) {
+                StringBuilder ancestor = new StringBuilder("Subsystem.").append(parts[1]); //$NON-NLS-1$
+                for (int i = 2; i < len; i += 2) {
+                    ancestor.append(".Subsystem.").append(parts[i + 1]); //$NON-NLS-1$
+                }
+                targets.add(ancestor.toString());
+            }
+            return;
         }
-        for (int len = parts.length - 2; len >= 2; len -= 2) {
-            StringBuilder ancestor = new StringBuilder("Subsystem.").append(parts[1]); //$NON-NLS-1$
-            for (int i = 2; i < len; i += 2) {
-                ancestor.append(".Subsystem.").append(parts[i + 1]); //$NON-NLS-1$
+        if (isExternalDataSourceMarker(parts[0])) {
+            String edsFqn = "ExternalDataSource." + parts[1]; //$NON-NLS-1$
+            if (isTableMarker(parts[2]) && parts.length == 4) {
+                targets.add(edsFqn + ".Table." + parts[3]); //$NON-NLS-1$
+                targets.add(edsFqn);
+            } else if (isCubeMarker(parts[2]) && parts.length == 4) {
+                targets.add(edsFqn + ".Cube." + parts[3]); //$NON-NLS-1$
+                targets.add(edsFqn);
+            } else if (isCubeMarker(parts[2]) && parts.length == 6 && isDimensionTableMarker(parts[4])) {
+                String cubeFqn = edsFqn + ".Cube." + parts[3]; //$NON-NLS-1$
+                targets.add(cubeFqn + ".DimensionTable." + parts[5]); //$NON-NLS-1$
+                targets.add(cubeFqn);
+                targets.add(edsFqn);
             }
-            targets.add(ancestor.toString());
         }
     }
 
@@ -13371,7 +14406,7 @@ public class EdtMetadataService {
         Configuration configuration = configurationProvider.getConfiguration(project);
         boolean exists = executeRead(project, tx -> {
             Configuration txConfiguration = tx.toTransactionObject(configuration);
-            return txConfiguration != null && resolveByFqn(txConfiguration, fqn) != null;
+            return txConfiguration != null && resolveByFqn(txConfiguration, fqn, null, tx, project) != null;
         });
         if (!exists) {
             LOG.error("[%s] Post-verify failed: object not found by FQN=%s", opId, fqn); //$NON-NLS-1$
@@ -13398,7 +14433,7 @@ public class EdtMetadataService {
         Configuration configuration = configurationProvider.getConfiguration(project);
         boolean exists = executeRead(project, tx -> {
             Configuration txConfiguration = tx.toTransactionObject(configuration);
-            return txConfiguration != null && resolveByFqn(txConfiguration, fqn) != null;
+            return txConfiguration != null && resolveByFqn(txConfiguration, fqn, null, tx, project) != null;
         });
         if (exists) {
             LOG.error("[%s] Post-verify failed: object still exists by FQN=%s", opId, fqn); //$NON-NLS-1$

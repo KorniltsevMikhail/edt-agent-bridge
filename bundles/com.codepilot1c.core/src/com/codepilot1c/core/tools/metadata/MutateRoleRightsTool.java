@@ -42,8 +42,8 @@ public class MutateRoleRightsTool extends AbstractTool {
                   "items": {
                     "type": "object",
                     "properties": {
-                      "op": {"type": "string", "enum": ["set_right", "set_config_right", "set_flags", "clear_object"], "description": "set_right: grant/revoke a right on a metadata object; set_config_right: a configuration/administrative right; set_flags: role default flags; clear_object: drop all explicit rights of one object."},
-                      "object_fqn": {"type": "string", "description": "For set_right/clear_object: top object FQN like Catalog.Организации or Document.ЗаказПокупателя."},
+                      "op": {"type": "string", "enum": ["set_right", "set_config_right", "set_flags", "clear_object"], "description": "set_right: grant/revoke a right on a metadata object or nested subobject; set_config_right: a configuration/administrative right; set_flags: role default flags; clear_object: drop all explicit rights of one object or subobject."},
+                      "object_fqn": {"type": "string", "description": "For set_right/clear_object: top-level or nested subobject FQN (EN or RU), e.g. Catalog.Номенклатура, Catalog.Номенклатура.Attribute.МаркируемыйТовар, Catalog.Номенклатура.StandardAttribute.Code, Catalog.Номенклатура.TabularSection.ТЧ.Attribute.Колонка, InformationRegister.Штрихкоды.Dimension.Номенклатура, Subsystem.Основная.Subsystem.Вложенная, ExternalDataSource.База.Table.Таблица1.Field.Поле1."},
                       "right": {"type": "string", "description": "Right name, English or Russian: Read/Чтение, Insert/Добавление, Update/Изменение, Delete/Удаление, View/Просмотр, Edit/Редактирование. For set_config_right: Administration, DataAdministration, ThinClient, WebClient, etc."},
                       "value": {"type": "string", "description": "set or allow to grant; unset or deny to revoke. Check-dependencies (e.g. Update needs Read) are applied automatically."},
                       "set_for_new_objects": {"type": "boolean", "description": "set_flags: grant rights to newly added objects by default."},

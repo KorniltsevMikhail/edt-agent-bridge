@@ -2,23 +2,36 @@ package com.codepilot1c.core.edt.ast;
 
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.Collections;
+import java.util.IdentityHashMap;
+import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 
 import org.eclipse.core.resources.IProject;
+import org.eclipse.emf.common.util.URI;
 import org.eclipse.emf.ecore.EAttribute;
 import org.eclipse.emf.ecore.EDataType;
 import org.eclipse.emf.ecore.EObject;
 import org.eclipse.emf.ecore.EReference;
 import org.eclipse.emf.ecore.EStructuralFeature;
+import org.eclipse.emf.ecore.InternalEObject;
+import org.eclipse.emf.ecore.util.EcoreUtil;
 
+import com._1c.g5.v8.bm.core.BmUriUtil;
 import com._1c.g5.v8.bm.core.IBmObject;
+import com._1c.g5.v8.bm.core.IBmTransaction;
 import com._1c.g5.v8.dt.core.platform.IConfigurationProvider;
 import com._1c.g5.v8.dt.metadata.mdclass.Configuration;
+import com._1c.g5.v8.dt.metadata.mdclass.Cube;
+import com._1c.g5.v8.dt.metadata.mdclass.DimensionTable;
+import com._1c.g5.v8.dt.metadata.mdclass.ExternalDataSource;
 import com._1c.g5.v8.dt.metadata.mdclass.MdObject;
 import com._1c.g5.v8.dt.metadata.mdclass.Subsystem;
+import com._1c.g5.v8.dt.metadata.mdclass.Table;
 import com.codepilot1c.core.edt.BmObjectHelper;
 import com.codepilot1c.core.edt.metadata.MetadataConfigurationCollections;
 import com.codepilot1c.core.edt.metadata.MetadataKind;
@@ -31,6 +44,7 @@ public class EdtMetadataInspectorService {
 
     private final EdtServiceGateway gateway;
     private final ProjectReadinessChecker readinessChecker;
+    private final ThreadLocal<IBmTransaction> activeReadTransaction = new ThreadLocal<>();
 
     public EdtMetadataInspectorService(EdtServiceGateway gateway, ProjectReadinessChecker readinessChecker) {
         this.gateway = gateway;
@@ -43,6 +57,10 @@ public class EdtMetadataInspectorService {
     }
 
     MetadataDetailsResult doGetMetadataDetails(MetadataDetailsRequest req) {
+        return doGetMetadataDetails(req, activeReadTransaction.get());
+    }
+
+    MetadataDetailsResult doGetMetadataDetails(MetadataDetailsRequest req, IBmTransaction tx) {
         IProject project = gateway.resolveProject(req.getProjectName());
         readinessChecker.ensureReady(project);
 
@@ -52,10 +70,20 @@ public class EdtMetadataInspectorService {
             throw new EdtAstException(EdtAstErrorCode.EDT_SERVICE_UNAVAILABLE,
                     "Configuration is unavailable for project", false); //$NON-NLS-1$
         }
+        if (tx != null) {
+            try {
+                Configuration txConfig = tx.toTransactionObject(config);
+                if (txConfig != null) {
+                    config = txConfig;
+                }
+            } catch (RuntimeException ignored) {
+                // Keep original configuration handle when read transaction mapping is unavailable.
+            }
+        }
 
         List<MetadataNode> nodes = new ArrayList<>();
         for (String fqn : req.getObjectFqns()) {
-            MdObject obj = findMdObjectByFqn(config, fqn);
+            MdObject obj = findMdObjectByFqn(config, fqn, tx);
             if (obj == null) {
                 MetadataNode missing = new MetadataNode()
                         .setType("MdObject") //$NON-NLS-1$
@@ -67,7 +95,7 @@ public class EdtMetadataInspectorService {
                 nodes.add(missing);
                 continue;
             }
-            nodes.add(inspectEObject(obj, fqn, req.isFull(), 0));
+            nodes.add(inspectEObject(obj, fqn, req.isFull(), 0, tx));
         }
 
         return new MetadataDetailsResult(req.getProjectName(), "edt_emf", nodes); //$NON-NLS-1$
@@ -79,7 +107,19 @@ public class EdtMetadataInspectorService {
             return task.execute();
         }
         try {
-            return gateway.getBmModelManager().executeReadOnlyTask(project, tx -> task.execute());
+            return gateway.getBmModelManager().executeReadOnlyTask(project, tx -> {
+                IBmTransaction previous = activeReadTransaction.get();
+                activeReadTransaction.set(tx);
+                try {
+                    return task.execute();
+                } finally {
+                    if (previous != null) {
+                        activeReadTransaction.set(previous);
+                    } else {
+                        activeReadTransaction.remove();
+                    }
+                }
+            });
         } catch (EdtAstException e) {
             if (e.getCode() == EdtAstErrorCode.EDT_SERVICE_UNAVAILABLE) {
                 return task.execute();
@@ -94,7 +134,7 @@ public class EdtMetadataInspectorService {
         }
     }
 
-    private MetadataNode inspectEObject(EObject object, String path, boolean full, int depth) {
+    private MetadataNode inspectEObject(EObject object, String path, boolean full, int depth, IBmTransaction tx) {
         MetadataNode node = new MetadataNode()
                 .setType(object.eClass().getName())
                 .setName(getObjectName(object))
@@ -123,19 +163,19 @@ public class EdtMetadataInspectorService {
                 if (ref.isMany() && value instanceof Collection<?> collection) {
                     for (Object item : collection) {
                         if (item instanceof EObject child) {
-                            node.addChild(inspectEObject(child, path + "." + feature.getName(), full, depth + 1)); //$NON-NLS-1$
+                            node.addChild(inspectEObject(child, path + "." + feature.getName(), full, depth + 1, tx)); //$NON-NLS-1$
                         }
                     }
                 } else if (value instanceof EObject child) {
-                    node.addChild(inspectEObject(child, path + "." + feature.getName(), full, depth + 1)); //$NON-NLS-1$
+                    node.addChild(inspectEObject(child, path + "." + feature.getName(), full, depth + 1, tx)); //$NON-NLS-1$
                 }
                 continue;
             }
 
             if (value instanceof Collection<?> collection) {
-                node.putProperty(feature.getName(), formatCollectionValue(collection));
+                node.putProperty(feature.getName(), formatCollectionValue(collection, object, tx));
             } else {
-                node.putProperty(feature.getName(), formatScalarValue(value));
+                node.putProperty(feature.getName(), formatScalarValue(value, object, tx));
             }
         }
 
@@ -160,26 +200,146 @@ public class EdtMetadataInspectorService {
 
     private static final String[] CHILD_CLASS_SUFFIXES = {
             "Attribute", "TabularSection", "Command", "Form", "Template", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$
-            "Dimension", "Resource", "Requisite", "EnumValue", "URLTemplate", "Method", "Operation" //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$ //$NON-NLS-6$ //$NON-NLS-7$
+            "Dimension", "Resource", "Requisite", "EnumValue", "URLTemplate", "Method", "Operation", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$ //$NON-NLS-6$ //$NON-NLS-7$
+            "Field", "Function", "DimensionTable", "Table", "Cube" //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$
     };
 
-    private MdObject findMdObjectByFqn(Configuration config, String fqn) {
-        String[] parts = fqn.split("\\."); //$NON-NLS-1$
+    private MdObject findMdObjectByFqn(Configuration config, String fqn, IBmTransaction tx) {
+        if (fqn == null || fqn.isBlank()) {
+            return null;
+        }
+        String[] parts = fqn.trim().split("\\."); //$NON-NLS-1$
         if (parts.length < 2) {
             return null;
         }
         MdObject current = findTopLevelObject(config, parts[0], parts[1]);
-        if (current == null) {
-            return null;
-        }
-        // Walk nested marker/name pairs, e.g. Document.Foo.Attribute.Bar or Catalog.X.Form.ListForm.
-        for (int i = 2; i + 1 < parts.length; i += 2) {
-            current = findChildObject(current, parts[i], parts[i + 1]);
-            if (current == null) {
-                return null;
+        if (current != null) {
+            // Walk nested marker/name pairs, e.g. Document.Foo.Attribute.Bar or ExternalDataSource.X.Table.Y.
+            for (int i = 2; i + 1 < parts.length; i += 2) {
+                current = findChildObject(current, parts[i], parts[i + 1], tx);
+                if (current == null) {
+                    break;
+                }
+            }
+            if (current != null && parts.length % 2 == 0) {
+                return current;
             }
         }
-        return current;
+        return findMdObjectByBmTopFallback(parts, tx);
+    }
+
+    private MdObject findMdObjectByBmTopFallback(String[] parts, IBmTransaction tx) {
+        if (tx == null || parts.length < 2 || parts.length % 2 != 0) {
+            return null;
+        }
+        String[] canonicalParts = canonicalizeFqnParts(parts);
+        for (int prefixLen = canonicalParts.length; prefixLen >= 2; prefixLen -= 2) {
+            String prefixFqn = joinPrefix(canonicalParts, prefixLen);
+            MdObject bmTop = lookupBmTopObject(tx, prefixFqn);
+            if (bmTop == null || bmTop.eIsProxy()) {
+                continue;
+            }
+            MdObject current = bmTop;
+            boolean ok = true;
+            for (int i = prefixLen; i + 1 < parts.length; i += 2) {
+                current = findChildObject(current, parts[i], parts[i + 1], tx);
+                if (current == null) {
+                    ok = false;
+                    break;
+                }
+            }
+            if (ok) {
+                return current;
+            }
+        }
+        return null;
+    }
+
+    private MdObject lookupBmTopObject(IBmTransaction tx, String fqn) {
+        if (tx == null || fqn == null || fqn.isBlank()) {
+            return null;
+        }
+        try {
+            IBmObject exact = tx.getTopObjectByFqn(fqn);
+            if (exact instanceof MdObject md && !md.eIsProxy()) {
+                return md;
+            }
+        } catch (RuntimeException ignored) {
+            // Fall through to case-insensitive lookup.
+        }
+        try {
+            Iterator<IBmObject> it = tx.getTopObjectsByFqnIgnoreCase(fqn);
+            if (it != null) {
+                while (it.hasNext()) {
+                    IBmObject candidate = it.next();
+                    if (candidate instanceof MdObject md && !md.eIsProxy()) {
+                        return md;
+                    }
+                }
+            }
+        } catch (RuntimeException ignored) {
+            // Ignore when transaction mock/runtime does not support ignore-case lookup.
+        }
+        return null;
+    }
+
+    private String[] canonicalizeFqnParts(String[] parts) {
+        String[] out = new String[parts.length];
+        for (int i = 0; i < parts.length; i++) {
+            String part = parts[i] == null ? "" : parts[i].trim(); //$NON-NLS-1$
+            if (i == 0) {
+                try {
+                    out[i] = MetadataKind.fromString(part).getFqnPrefix();
+                } catch (MetadataOperationException e) {
+                    out[i] = part;
+                }
+            } else if (i % 2 == 0) {
+                out[i] = canonicalizeChildMarker(part);
+            } else {
+                out[i] = part;
+            }
+        }
+        return out;
+    }
+
+    private String canonicalizeChildMarker(String marker) {
+        String normalized = normalizeToken(marker);
+        if (isSubsystemMarker(normalized)) {
+            return "Subsystem"; //$NON-NLS-1$
+        }
+        if (isTableMarker(normalized)) {
+            return "Table"; //$NON-NLS-1$
+        }
+        if (isCubeMarker(normalized)) {
+            return "Cube"; //$NON-NLS-1$
+        }
+        if (isDimensionTableMarker(normalized)) {
+            return "DimensionTable"; //$NON-NLS-1$
+        }
+        if (isFunctionMarker(normalized)) {
+            return "Function"; //$NON-NLS-1$
+        }
+        if (isFieldMarker(normalized)) {
+            return "Field"; //$NON-NLS-1$
+        }
+        if (isDimensionMarker(normalized)) {
+            return "Dimension"; //$NON-NLS-1$
+        }
+        if (isResourceMarker(normalized)) {
+            return "Resource"; //$NON-NLS-1$
+        }
+        return marker;
+    }
+
+    private String joinPrefix(String[] parts, int length) {
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < length; i++) {
+            if (i > 0) {
+                sb.append('.');
+            }
+            sb.append(parts[i]);
+        }
+        return sb.toString();
     }
 
     /**
@@ -211,18 +371,34 @@ public class EdtMetadataInspectorService {
      * the given parent by a {@code <Marker>.<Name>} pair, so FQNs like
      * {@code Document.Задача.Attribute.Описание} return the child requisite rather than the owner.
      */
-    private MdObject findChildObject(MdObject parent, String marker, String childName) {
+    private MdObject findChildObject(MdObject parent, String marker, String childName, IBmTransaction tx) {
         String normalizedMarker = normalizeToken(marker);
         if (parent instanceof Subsystem parentSubsystem
                 && (normalizedMarker.isEmpty() || isSubsystemMarker(normalizedMarker))) {
-            List<Subsystem> nested = parentSubsystem.getSubsystems();
-            if (nested != null) {
-                for (Subsystem child : nested) {
-                    if (child != null && !child.eIsProxy()
-                            && childName != null && childName.equalsIgnoreCase(child.getName())) {
-                        return child;
-                    }
+            MdObject found = findNonContainmentChild(parent, parentSubsystem.getSubsystems(), childName, tx);
+            if (found != null) {
+                return found;
+            }
+        }
+        if (parent instanceof ExternalDataSource parentDataSource) {
+            if (normalizedMarker.isEmpty() || isTableMarker(normalizedMarker)) {
+                MdObject found = findNonContainmentChild(parent, parentDataSource.getTables(), childName, tx);
+                if (found != null) {
+                    return found;
                 }
+            }
+            if (normalizedMarker.isEmpty() || isCubeMarker(normalizedMarker)) {
+                MdObject found = findNonContainmentChild(parent, parentDataSource.getCubes(), childName, tx);
+                if (found != null) {
+                    return found;
+                }
+            }
+        }
+        if (parent instanceof Cube parentCube
+                && (normalizedMarker.isEmpty() || isDimensionTableMarker(normalizedMarker))) {
+            MdObject found = findNonContainmentChild(parent, parentCube.getDimensionTables(), childName, tx);
+            if (found != null) {
+                return found;
             }
         }
         for (EReference reference : parent.eClass().getEAllReferences()) {
@@ -234,7 +410,7 @@ public class EdtMetadataInspectorService {
                 continue;
             }
             for (Object element : collection) {
-                if (!(element instanceof MdObject child) || !childName.equalsIgnoreCase(child.getName())) {
+                if (!(element instanceof MdObject child) || childName == null || !childName.equalsIgnoreCase(child.getName())) {
                     continue;
                 }
                 if (markerMatchesChild(normalizedMarker, reference, child)) {
@@ -245,6 +421,63 @@ public class EdtMetadataInspectorService {
         return null;
     }
 
+    private MdObject findNonContainmentChild(
+            MdObject parent,
+            List<? extends MdObject> children,
+            String childName,
+            IBmTransaction tx
+    ) {
+        if (children == null || childName == null) {
+            return null;
+        }
+        for (MdObject child : children) {
+            if (child == null) {
+                continue;
+            }
+            MdObject resolved = resolveProxyIfNeeded(child, parent, tx);
+            if (resolved != null && !resolved.eIsProxy() && childName.equalsIgnoreCase(resolved.getName())) {
+                return resolved;
+            }
+        }
+        return null;
+    }
+
+    private MdObject resolveProxyIfNeeded(MdObject candidate, EObject context, IBmTransaction tx) {
+        if (candidate == null || !candidate.eIsProxy()) {
+            return candidate;
+        }
+        try {
+            EObject resolved = EcoreUtil.resolve(candidate, context);
+            if (resolved instanceof MdObject md && !md.eIsProxy()) {
+                return md;
+            }
+        } catch (RuntimeException ignored) {
+            // Fall through to transaction URI resolution.
+        }
+        if (tx != null) {
+            URI uri = EcoreUtil.getURI(candidate);
+            if (uri != null) {
+                try {
+                    IBmObject byUri = tx.getObjectByUri(uri);
+                    if (byUri instanceof MdObject md && !md.eIsProxy()) {
+                        return md;
+                    }
+                } catch (RuntimeException ignored) {
+                    // Fall through to toTransactionObject.
+                }
+            }
+            try {
+                MdObject mapped = tx.toTransactionObject(candidate);
+                if (mapped != null && !mapped.eIsProxy()) {
+                    return mapped;
+                }
+            } catch (RuntimeException ignored) {
+                // Keep proxy unresolved.
+            }
+        }
+        return candidate;
+    }
+
     private boolean isSubsystemMarker(String normalizedMarker) {
         return "subsystem".equals(normalizedMarker) //$NON-NLS-1$
                 || "subsystems".equals(normalizedMarker) //$NON-NLS-1$
@@ -252,20 +485,80 @@ public class EdtMetadataInspectorService {
                 || "подсистемы".equals(normalizedMarker); //$NON-NLS-1$
     }
 
+    private boolean isTableMarker(String normalizedMarker) {
+        return "table".equals(normalizedMarker) //$NON-NLS-1$
+                || "tables".equals(normalizedMarker) //$NON-NLS-1$
+                || "таблица".equals(normalizedMarker) //$NON-NLS-1$
+                || "таблицы".equals(normalizedMarker); //$NON-NLS-1$
+    }
+
+    private boolean isCubeMarker(String normalizedMarker) {
+        return "cube".equals(normalizedMarker) //$NON-NLS-1$
+                || "cubes".equals(normalizedMarker) //$NON-NLS-1$
+                || "куб".equals(normalizedMarker) //$NON-NLS-1$
+                || "кубы".equals(normalizedMarker); //$NON-NLS-1$
+    }
+
+    private boolean isDimensionTableMarker(String normalizedMarker) {
+        return "dimensiontable".equals(normalizedMarker) //$NON-NLS-1$
+                || "dimensiontables".equals(normalizedMarker) //$NON-NLS-1$
+                || "таблицаизмерения".equals(normalizedMarker) //$NON-NLS-1$
+                || "таблицыизмерения".equals(normalizedMarker) //$NON-NLS-1$
+                || "таблицаизмерений".equals(normalizedMarker) //$NON-NLS-1$
+                || "таблицыизмерений".equals(normalizedMarker); //$NON-NLS-1$
+    }
+
+    private boolean isFunctionMarker(String normalizedMarker) {
+        return "function".equals(normalizedMarker) //$NON-NLS-1$
+                || "functions".equals(normalizedMarker) //$NON-NLS-1$
+                || "функция".equals(normalizedMarker) //$NON-NLS-1$
+                || "функции".equals(normalizedMarker); //$NON-NLS-1$
+    }
+
+    private boolean isFieldMarker(String normalizedMarker) {
+        return "field".equals(normalizedMarker) //$NON-NLS-1$
+                || "fields".equals(normalizedMarker) //$NON-NLS-1$
+                || "tablefield".equals(normalizedMarker) //$NON-NLS-1$
+                || "tablefields".equals(normalizedMarker) //$NON-NLS-1$
+                || "поле".equals(normalizedMarker) //$NON-NLS-1$
+                || "поля".equals(normalizedMarker) //$NON-NLS-1$
+                || "полетаблицы".equals(normalizedMarker) //$NON-NLS-1$
+                || "полятаблицы".equals(normalizedMarker); //$NON-NLS-1$
+    }
+
+    private boolean isDimensionMarker(String normalizedMarker) {
+        return "dimension".equals(normalizedMarker) //$NON-NLS-1$
+                || "dimensions".equals(normalizedMarker) //$NON-NLS-1$
+                || "измерение".equals(normalizedMarker) //$NON-NLS-1$
+                || "измерения".equals(normalizedMarker); //$NON-NLS-1$
+    }
+
+    private boolean isResourceMarker(String normalizedMarker) {
+        return "resource".equals(normalizedMarker) //$NON-NLS-1$
+                || "resources".equals(normalizedMarker) //$NON-NLS-1$
+                || "ресурс".equals(normalizedMarker) //$NON-NLS-1$
+                || "ресурсы".equals(normalizedMarker); //$NON-NLS-1$
+    }
+
     private boolean markerMatchesChild(String marker, EReference reference, MdObject child) {
         if (marker.isEmpty()) {
             return true;
         }
+        String canonicalMarker = normalizeToken(canonicalizeChildMarker(marker));
         String refName = normalizeToken(reference.getName());
-        if (marker.equals(refName) || marker.equals(singularizeToken(refName))) {
+        if (marker.equals(refName) || marker.equals(singularizeToken(refName))
+                || canonicalMarker.equals(refName) || canonicalMarker.equals(singularizeToken(refName))) {
             return true;
         }
         String className = child.eClass().getName();
-        if (marker.equals(normalizeToken(className))) {
+        String normalizedClass = normalizeToken(className);
+        if (marker.equals(normalizedClass) || canonicalMarker.equals(normalizedClass)) {
             return true;
         }
         for (String suffix : CHILD_CLASS_SUFFIXES) {
-            if (className.endsWith(suffix) && marker.equals(normalizeToken(suffix))) {
+            String normalizedSuffix = normalizeToken(suffix);
+            if (className.endsWith(suffix)
+                    && (marker.equals(normalizedSuffix) || canonicalMarker.equals(normalizedSuffix))) {
                 return true;
             }
         }
@@ -301,46 +594,165 @@ public class EdtMetadataInspectorService {
         return value;
     }
 
-    private Object formatCollectionValue(Collection<?> collection) {
+    private Object formatCollectionValue(Collection<?> collection, EObject owner, IBmTransaction tx) {
         if (collection == null || collection.isEmpty()) {
             return List.of();
         }
         List<Object> formatted = new ArrayList<>();
         for (Object entry : collection) {
-            formatted.add(formatScalarValue(entry));
+            formatted.add(formatScalarValue(entry, owner, tx));
         }
         return formatted;
     }
 
-    private Object formatScalarValue(Object value) {
+    private Object formatScalarValue(Object value, EObject owner, IBmTransaction tx) {
         if (value == null) {
             return ""; //$NON-NLS-1$
         }
         if (value instanceof EObject eObject) {
-            return formatEObjectReference(eObject);
+            return formatEObjectReference(eObject, owner, tx, Collections.newSetFromMap(new IdentityHashMap<>()));
         }
         return String.valueOf(value);
     }
 
-    private String formatEObjectReference(EObject object) {
+    private String formatEObjectReference(
+            EObject object,
+            EObject context,
+            IBmTransaction tx,
+            Set<EObject> visited
+    ) {
         if (object == null) {
             return ""; //$NON-NLS-1$
         }
-        String fqn = resolveFqn(object);
+        EObject target = object;
+        if (target instanceof MdObject md && md.eIsProxy()) {
+            target = resolveProxyIfNeeded(md, context, tx);
+        }
+        if (!visited.add(target)) {
+            return target.eClass().getName();
+        }
+        String bmTopFqn = resolveTopFqnIfSelfTop(target);
+        if (bmTopFqn != null && !bmTopFqn.isBlank()) {
+            return bmTopFqn;
+        }
+        String hierarchicalFqn = buildHierarchicalFqn(target, context, tx, visited);
+        if (hierarchicalFqn != null && !hierarchicalFqn.isBlank()) {
+            return hierarchicalFqn;
+        }
+        if (target.eIsProxy() && target instanceof InternalEObject internal) {
+            String proxyFqn = extractProxyFqn(internal.eProxyURI());
+            if (proxyFqn != null && !proxyFqn.isBlank()) {
+                return proxyFqn;
+            }
+        }
+        String fqn = resolveFqn(target);
         if (fqn != null && !fqn.isBlank()) {
             return fqn;
         }
-        EStructuralFeature nameFeature = object.eClass().getEStructuralFeature("name"); //$NON-NLS-1$
-        if (nameFeature != null) {
-            Object rawName = object.eGet(nameFeature);
-            if (rawName != null) {
-                String name = String.valueOf(rawName).trim();
-                if (!name.isBlank()) {
-                    return object.eClass().getName() + "." + name; //$NON-NLS-1$
+        String name = extractTrimmedName(target);
+        if (!name.isBlank()) {
+            return target.eClass().getName() + "." + name; //$NON-NLS-1$
+        }
+        return target.eClass().getName();
+    }
+
+    private String extractProxyFqn(URI proxyUri) {
+        if (proxyUri == null) {
+            return null;
+        }
+        try {
+            if (BmUriUtil.isBmUri(proxyUri)) {
+                String topFqn = BmUriUtil.extractTopObjectFqn(proxyUri);
+                if (topFqn != null && !topFqn.isBlank()) {
+                    return topFqn;
                 }
             }
+        } catch (RuntimeException ignored) {
+            // Fall through to URI fragment extraction.
         }
-        return object.eClass().getName();
+        String fragment = proxyUri.fragment();
+        if (fragment != null && !fragment.isBlank() && !"/".equals(fragment.trim())) { //$NON-NLS-1$
+            return fragment;
+        }
+        return null;
+    }
+
+    private String buildHierarchicalFqn(
+            EObject target,
+            EObject context,
+            IBmTransaction tx,
+            Set<EObject> visited
+    ) {
+        String name = extractTrimmedName(target);
+        if (name.isBlank()) {
+            return null;
+        }
+        if (target instanceof Table table && table.getParentDataSource() != null) {
+            String parentFqn = formatEObjectReference(table.getParentDataSource(), target, tx, visited);
+            if (!parentFqn.isBlank()) {
+                return parentFqn + ".Table." + name; //$NON-NLS-1$
+            }
+        }
+        if (target instanceof Cube cube && cube.getParentDataSource() != null) {
+            String parentFqn = formatEObjectReference(cube.getParentDataSource(), target, tx, visited);
+            if (!parentFqn.isBlank()) {
+                return parentFqn + ".Cube." + name; //$NON-NLS-1$
+            }
+        }
+        if (target instanceof DimensionTable dimensionTable && dimensionTable.getParentCube() != null) {
+            String parentFqn = formatEObjectReference(dimensionTable.getParentCube(), target, tx, visited);
+            if (!parentFqn.isBlank()) {
+                return parentFqn + ".DimensionTable." + name; //$NON-NLS-1$
+            }
+        }
+        if (target instanceof Subsystem subsystem && subsystem.getParentSubsystem() != null) {
+            String parentFqn = formatEObjectReference(subsystem.getParentSubsystem(), target, tx, visited);
+            if (!parentFqn.isBlank()) {
+                return parentFqn + ".Subsystem." + name; //$NON-NLS-1$
+            }
+        }
+        EObject container = target.eContainer();
+        if (container instanceof MdObject parentMd && !(container instanceof Configuration)) {
+            String parentFqn = formatEObjectReference(parentMd, context, tx, visited);
+            if (!parentFqn.isBlank()) {
+                return parentFqn + "." + extractCanonicalChildSegment(target) + "." + name; //$NON-NLS-1$ //$NON-NLS-2$
+            }
+        }
+        return null;
+    }
+
+    private String extractCanonicalChildSegment(EObject object) {
+        String className = object.eClass().getName();
+        for (String suffix : CHILD_CLASS_SUFFIXES) {
+            if (className.endsWith(suffix)) {
+                return suffix;
+            }
+        }
+        return className;
+    }
+
+    private String extractTrimmedName(EObject object) {
+        EStructuralFeature nameFeature = object.eClass().getEStructuralFeature("name"); //$NON-NLS-1$
+        if (nameFeature == null) {
+            return ""; //$NON-NLS-1$
+        }
+        Object rawName = object.eGet(nameFeature);
+        return rawName == null ? "" : String.valueOf(rawName).trim(); //$NON-NLS-1$
+    }
+
+    private String resolveTopFqnIfSelfTop(EObject object) {
+        if (!(object instanceof IBmObject bmObject)) {
+            return null;
+        }
+        try {
+            if (bmObject.bmIsTransient() || !bmObject.bmIsTop()) {
+                return null;
+            }
+            String fqn = bmObject.bmGetFqn();
+            return fqn != null && !fqn.isBlank() ? fqn : null;
+        } catch (RuntimeException e) {
+            return null;
+        }
     }
 
     private String resolveFqn(EObject object) {

@@ -7,6 +7,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.function.Consumer;
+import java.util.function.Function;
 
 import com._1c.g5.v8.dt.dcs.model.core.DataCompositionParameterUse;
 import com._1c.g5.v8.dt.dcs.model.core.LocalString;
@@ -15,6 +16,7 @@ import com._1c.g5.v8.dt.dcs.model.schema.DataCompositionSchemaDataSetField;
 import com._1c.g5.v8.dt.dcs.model.schema.DataCompositionSchemaParameter;
 import com._1c.g5.v8.dt.dcs.model.schema.DataSetField;
 import com._1c.g5.v8.dt.form.model.DynamicListExtInfo;
+import com._1c.g5.v8.dt.metadata.dbview.DbViewDef;
 
 /**
  * Native EDT EMF inspector and mutator for {@link DynamicListExtInfo}.
@@ -32,7 +34,7 @@ final class FormDynamicListHelper {
         out.put("autoSaveUserSettings", Boolean.valueOf(extInfo.isAutoSaveUserSettings()));
         out.put("getInvisibleFieldPresentations", Boolean.valueOf(extInfo.isGetInvisibleFieldPresentations()));
         if (extInfo.getMainTable() != null) {
-            out.put("mainTable", String.valueOf(extInfo.getMainTable()));
+            out.put("mainTable", formatMainTable(extInfo.getMainTable()));
         }
         if (extInfo.getKeyType() != null) {
             out.put("keyType", extInfo.getKeyType().getName());
@@ -100,8 +102,10 @@ final class FormDynamicListHelper {
             return false;
         }
         String norm = normalize(key);
-        return norm.equals("querytext")
+        return norm.equals("maintable")
+                || norm.equals("querytext")
                 || norm.equals("customquery")
+                || norm.equals("dynamicdataread")
                 || norm.equals("autofillavailablefields")
                 || norm.equals("autosaveusersettings")
                 || norm.equals("getinvisiblefieldpresentations")
@@ -116,6 +120,14 @@ final class FormDynamicListHelper {
             DynamicListExtInfo extInfo,
             Map<String, Object> rawPatch,
             Consumer<Map<String, Object>> scalarApplier) {
+        applyPatch(extInfo, rawPatch, null, scalarApplier);
+    }
+
+    static void applyPatch(
+            DynamicListExtInfo extInfo,
+            Map<String, Object> rawPatch,
+            Function<String, DbViewDef> mainTableResolver,
+            Consumer<Map<String, Object>> scalarApplier) {
         Map<String, Object> remaining = new LinkedHashMap<>();
         for (Map.Entry<String, Object> entry : rawPatch.entrySet()) {
             String key = entry.getKey();
@@ -125,6 +137,7 @@ final class FormDynamicListHelper {
             Object val = entry.getValue();
             String norm = normalize(key);
             switch (norm) {
+                case "maintable" -> applyMainTable(extInfo, val, mainTableResolver);
                 case "querytext" -> extInfo.setQueryText(val == null ? "" : String.valueOf(val));
                 case "customquery" -> extInfo.setCustomQuery(requireBoolean(val, key));
                 case "dynamicdataread" -> extInfo.setDynamicDataRead(requireBoolean(val, key));
@@ -140,6 +153,54 @@ final class FormDynamicListHelper {
         if (!remaining.isEmpty()) {
             scalarApplier.accept(remaining);
         }
+    }
+
+    private static String formatMainTable(DbViewDef mainTable) {
+        if (mainTable.getName() != null && !mainTable.getName().isBlank()) {
+            return mainTable.getName();
+        }
+        if (mainTable.getNameRu() != null && !mainTable.getNameRu().isBlank()) {
+            return mainTable.getNameRu();
+        }
+        return String.valueOf(mainTable);
+    }
+
+    private static void applyMainTable(
+            DynamicListExtInfo extInfo,
+            Object value,
+            Function<String, DbViewDef> mainTableResolver) {
+        if (value == null) {
+            extInfo.setMainTable(null);
+            return;
+        }
+        if (value instanceof DbViewDef dbViewDef) {
+            extInfo.setMainTable(dbViewDef);
+            return;
+        }
+        if (!(value instanceof String rawText)) {
+            throw new MetadataOperationException(
+                    MetadataOperationCode.INVALID_PROPERTY_VALUE,
+                    "DynamicListExtInfo mainTable expects a table FQN string or null", false);
+        }
+        String tableFqn = rawText.trim();
+        if (tableFqn.isEmpty()) {
+            extInfo.setMainTable(null);
+            return;
+        }
+        if (mainTableResolver == null) {
+            throw new MetadataOperationException(
+                    MetadataOperationCode.EDT_SERVICE_UNAVAILABLE,
+                    "Cannot resolve DynamicList mainTable without configuration context: " + tableFqn, false);
+        }
+        DbViewDef resolved = mainTableResolver.apply(tableFqn);
+        if (resolved == null) {
+            throw new MetadataOperationException(
+                    MetadataOperationCode.INVALID_PROPERTY_VALUE,
+                    "Cannot resolve DynamicList mainTable: " + tableFqn
+                            + " (use a valid metadata table FQN such as Catalog.<Name>, Document.<Name>, InformationRegister.<Name>, etc.)",
+                    false);
+        }
+        extInfo.setMainTable(resolved);
     }
 
     private static void applyKeyFields(DynamicListExtInfo extInfo, Object value) {

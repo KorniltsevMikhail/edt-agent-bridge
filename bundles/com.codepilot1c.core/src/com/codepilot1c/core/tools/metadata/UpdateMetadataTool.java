@@ -36,7 +36,7 @@ public class UpdateMetadataTool extends AbstractTool {
                 },
                 "target_fqn": {
                   "type": "string",
-                  "description": "FQN of an existing metadata object to change (including nested subsystems like 'Subsystem.<Parent>.Subsystem.<Child>'), or root 'Configuration' / 'Configuration.<Name>' for Configuration.mdo properties (e.g. version, comment, vendor, copyright, synonym). Do not use for new object creation."
+                  "description": "FQN of an existing metadata object to change (including nested subsystems like 'Subsystem.<Parent>.Subsystem.<Child>' and ExternalDataSource children like 'ExternalDataSource.<Name>.Table.<TableName>', 'Cube', 'DimensionTable', 'Function'), or root 'Configuration' / 'Configuration.<Name>' for Configuration.mdo properties (e.g. version, comment, vendor, copyright, synonym). Do not use for new object creation."
                 },
                 "changes": {
                   "type": "object",
